@@ -52,9 +52,16 @@ const R = {
   bus: 0.79,
 };
 const D = { on: true, sync: true, div: 0.75, ms: 380, fb: 0.38, tone: 3500, wob: 0.25, ret: 0.7, bus: 0.79 };
-const M = { bus: 0.79 },
+/* nomi = nomi dati dall'utente ai tre canali fissi del mixer (rev, dly, mst) */
+const M = { bus: 0.79, nomi: {} },
   C = { on: false, a: 0, b: 0 };
 const tracks = [];
+/* «Canale 3»: il numero è la posizione nella lista, o il primo libero dopo */
+function nomeCanale() {
+  let n = tracks.length + 1;
+  while (tracks.some(t => t.name === 'Canale ' + n)) n++;
+  return 'Canale ' + n;
+}
 function newTrack(name) {
   const i = tracks.length;
   return {
@@ -1221,6 +1228,12 @@ function cutApply(r) {
   if (a <= 0.0005 && b >= r.buf.duration - 0.0005) return;
   r.buf = sliceBuf(r.buf, a, b);
   r.pk = peaks(r.buf);
+  regBase(r);
+}
+/* dopo un taglio l'originale non corrisponde più al pezzo: i ritocchi ripartono da qui */
+function regBase(r) {
+  delete r.orig;
+  delete r.ed;
 }
 function regTrack(r) {
   return tracks.findIndex(t => t.regions.includes(r));
@@ -1247,6 +1260,8 @@ function splitRegion(r, t) {
     r2.pk = peaks(r2.buf);
     r.buf = sliceBuf(b, 0, off);
     r.pk = peaks(r.buf);
+    regBase(r);
+    regBase(r2);
   }
   const L = tracks[ti].regions;
   L.splice(L.indexOf(r) + 1, 0, r2);
@@ -1504,6 +1519,24 @@ function draw() {
       cx.restore();
     }),
   );
+  if (drag?.str) {
+    const r = drag.r,
+      i = regTrack(r),
+      x = r.start * pps - sl,
+      w = drag.l * pps;
+    rr(x + 0.5, RH + i * TH + 2.5, w - 1, TH - 6, 4);
+    cx.fillStyle = '#9cc2ff33';
+    cx.fill();
+    cx.strokeStyle = '#9cc2ff';
+    cx.stroke();
+    cx.fillStyle = '#ffffff';
+    cx.font = '600 11px Inter,sans-serif';
+    cx.fillText(
+      Math.round((drag.l / edSrc(r).duration) * 100) + '% · ' + (drag.l / (beat() * 4)).toFixed(2).replace('.', ',') + ' battute',
+      Math.max(4, x + w - 118),
+      RH + i * TH + TH - 10,
+    );
+  }
   if (AUT.on) autoDraw(W, sl);
   if (recording && tracks.includes(recT)) {
     const x = recFrom * pps - sl,
@@ -1515,14 +1548,18 @@ function draw() {
     cx.fillStyle = '#e5483d';
     cx.fillRect(x, y, w, 14);
   }
-  const px = Math.round(now() * pps - sl);
-  cx.fillStyle = '#ffffff';
-  cx.fillRect(px, CY, 1, H);
-  cx.beginPath();
-  cx.moveTo(px - 5, CY + 1);
-  cx.lineTo(px + 6, CY + 1);
-  cx.lineTo(px + 0.5, CY + 8);
-  cx.fill();
+  $('#ph').style.height = H - CY + 'px';
+  drawHead();
+  drawAt = performance.now();
+}
+/* la linea di ascolto si muove da sola: le tracce si ridisegnano solo quando cambiano */
+let drawAt = 0,
+  headX = null;
+function drawHead() {
+  const x = Math.round(now() * pps);
+  if (x === headX) return;
+  headX = x;
+  $('#ph').style.transform = 'translateX(' + x + 'px)';
 }
 let drag = null;
 const snapT = (t, alt) => {
@@ -1567,6 +1604,13 @@ cv.addEventListener('pointerdown', ev => {
     const r = eh.r;
     selR = r;
     sel = eh.ti;
+    /* Maiusc + bordo destro: il suono si allunga o si accorcia, senza tagliarlo e senza cambiare nota */
+    if (ev.shiftKey && eh.side === 'r' && r.buf) {
+      drag = { str: true, r, l: rl(r), l0: rl(r) };
+      cv.setPointerCapture(ev.pointerId);
+      renderAll();
+      return;
+    }
     if (playing) stop();
     if (r.buf) r.cut = { a: 0, b: r.buf.duration };
     drag = {
@@ -1599,6 +1643,12 @@ cv.addEventListener('pointermove', ev => {
   }
   const r0 = cv.getBoundingClientRect(),
     t = (ev.clientX - r0.left + lanes.scrollLeft) / pps;
+  if (drag.str) {
+    const d = edSrc(drag.r).duration;
+    drag.l = clamp(snapT(t, ev.altKey) - drag.r.start, d * EDL.t[0], d * EDL.t[1]);
+    draw();
+    return;
+  }
   if (drag.trim) {
     trimMove(t, ev.altKey);
     draw();
@@ -1631,6 +1681,18 @@ cv.addEventListener('pointerup', () => {
     draw();
   }
   if (drag?.ch) chordUp();
+  if (drag?.str) {
+    const { r, l, l0 } = drag;
+    drag = null;
+    draw();
+    if (Math.abs(l - l0) > 0.002) {
+      status('Allungo «' + r.name + '»…');
+      edApply(r, { ...edOf(r), t: l / edSrc(r).duration }).then(ok => {
+        if (ok) status('«' + r.name + '» ora dura ' + l.toFixed(2) + ' s, con la stessa nota.', 'ok');
+      });
+    }
+    return;
+  }
   if (drag?.trim) {
     cutApply(drag.r);
     drag = null;
@@ -1662,6 +1724,7 @@ cv.addEventListener('dblclick', ev => {
     return;
   }
   if (hit) {
+    openSound(ti, hit);
     return;
   }
   if (tr.inst) {
@@ -1872,14 +1935,13 @@ function drawMeter(m) {
   if (c.height !== H || c.width !== W) {
     c.width = W;
     c.height = H;
+    m.vis = m.gr = null;
   }
-  const g = c.getContext('2d'),
-    ans = m.an();
-  g.fillStyle = '#0b0b0c';
-  g.fillRect(0, 0, W, H);
-  const horiz = W > H,
+  const ans = m.an(),
+    horiz = W > H,
     n = ans ? ans.length : 1,
-    bw = horiz ? W : (W - 1) / n - 1;
+    bw = horiz ? W : (W - 1) / n - 1,
+    lv = [];
   let top = -Infinity;
   for (let k = 0; k < n; k++) {
     let pk = 0;
@@ -1894,25 +1956,37 @@ function drawMeter(m) {
     }
     const db = 20 * Math.log10(pk + 1e-9);
     top = Math.max(top, db);
-    const lv = clamp(db2pos(Math.min(6, db)));
-    if (horiz) {
-      g.fillStyle = db > -0.1 ? '#e5483d' : db > -12 ? '#e8c547' : '#4cc764';
-      g.fillRect(0, 0, (W * lv) / db2pos(6), H);
-    } else {
-      const x = 1 + k * (bw + 1),
-        h = H * lv,
-        gr = g.createLinearGradient(0, H, 0, 0);
-      gr.addColorStop(0, '#2fae4e');
-      gr.addColorStop(db2pos(-12), '#7fd04f');
-      gr.addColorStop(db2pos(-6), '#e8c547');
-      gr.addColorStop(db2pos(0), '#e5483d');
-      g.fillStyle = gr;
-      g.fillRect(x, H - h, bw, h);
-    }
+    const p = clamp(db2pos(Math.min(6, db)));
+    lv.push(
+      horiz ? Math.round((W * p) / db2pos(6)) + (db > -0.1 ? '#e5483d' : db > -12 ? '#e8c547' : '#4cc764') : Math.round(H * p),
+    );
   }
-  if (!horiz) {
+  /* uguale a prima: niente da ridisegnare */
+  const vis = lv.join();
+  if (vis !== m.vis) {
+    m.vis = vis;
+    const g = c.getContext('2d');
     g.fillStyle = '#0b0b0c';
-    for (let y = H - 3; y > 0; y -= 3) g.fillRect(0, y, W, 1);
+    g.fillRect(0, 0, W, H);
+    if (horiz)
+      lv.forEach(v => {
+        const [w, col] = v.split('#');
+        g.fillStyle = '#' + col;
+        g.fillRect(0, 0, +w, H);
+      });
+    else {
+      if (!m.gr) {
+        m.gr = g.createLinearGradient(0, H, 0, 0);
+        m.gr.addColorStop(0, '#2fae4e');
+        m.gr.addColorStop(db2pos(-12), '#7fd04f');
+        m.gr.addColorStop(db2pos(-6), '#e8c547');
+        m.gr.addColorStop(db2pos(0), '#e5483d');
+      }
+      g.fillStyle = m.gr;
+      lv.forEach((h, k) => g.fillRect(1 + k * (bw + 1), H - h, bw, h));
+      g.fillStyle = '#0b0b0c';
+      for (let y = H - 3; y > 0; y -= 3) g.fillRect(0, y, W, 1);
+    }
   }
   if (m.pk && top > (m.hold ?? -Infinity)) {
     m.hold = top;
@@ -1937,6 +2011,7 @@ const BUS = {
     an: () => E?.an,
   },
 };
+const busName = k => M.nomi[k] || BUS[k].name;
 function strip(kind, i) {
   const s = el('div', 'strip' + (kind === 'mst' ? ' mst' : '')),
     t = kind === 'tr' ? tracks[i] : null,
@@ -2040,7 +2115,7 @@ function strip(kind, i) {
   const obj = t || B.obj,
     key = t ? 'vol' : 'bus';
   reg(vd, () => (vd.textContent = fdb(pos2db(obj[key]))));
-  const fd = fader(obj, key, t ? () => applyTrack(E, i) : B.ap, (t ? t.name : B.name) + ' volume');
+  const fd = fader(obj, key, t ? () => applyTrack(E, i) : B.ap, (t ? t.name : busName(kind)) + ' volume');
   s.append(fd);
   const m = { c: fd.mt, pk, an: t ? () => E?.tr[i]?.an : B.an };
   pk.onclick = ev => {
@@ -2068,15 +2143,15 @@ function strip(kind, i) {
     });
   } else bt.style.height = '18px';
   s.append(bt);
-  const np = el('div', 'np', t ? t.name : B.name);
+  const np = el('div', 'np', t ? t.name : busName(kind));
   np.style.background = t ? safeCol(t.color) : B.color;
   s.append(np);
+  np.title = t ? 'Doppio clic: cambia nome · clic destro: personalizza' : 'Doppio clic: cambia nome';
+  np.ondblclick = ev => {
+    ev.stopPropagation();
+    inlineRename(np, t ? i : kind);
+  };
   if (t) {
-    np.title = 'Doppio clic: rinomina · clic destro: personalizza';
-    np.ondblclick = ev => {
-      ev.stopPropagation();
-      inlineRename(np, i);
-    };
     s.oncontextmenu = ev => {
       ev.preventDefault();
       chanMenu(ev, i);
@@ -2145,6 +2220,7 @@ function renderInsp() {
       B2('Elimina (Canc)', regDel);
     }
     if (r?.buf) {
+      B2('Modifica suono…', () => openSound(sel, r));
       B2('Intonatore…', () => openTune(sel, r));
       B2('Restauro…', () => openRestore(sel, r));
       B2('Separa stem…', () => openStems(sel, r));
@@ -3728,7 +3804,7 @@ function openFx(sc, p) {
     n: F.n,
     sk: F.sk,
     w: F.w,
-    title: F.n + ' · ' + (t ? t.name : 'Stereo Out'),
+    title: F.n + ' · ' + (t ? t.name : busName('mst')),
     on: () => p.on,
     toggle: () => {
       p.on = !p.on;

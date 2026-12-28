@@ -766,7 +766,7 @@ function mixBody() {
   const tg = mixTgt(),
     rb = () => setTimeout(() => wins.aimix?.rebuild()),
     tS = pick(
-      [...tracks.map((t, i) => [i, t.name]), ['m', 'Stereo Out (master)']],
+      [...tracks.map((t, i) => [i, t.name]), ['m', busName('mst') + ' (master)']],
       () => mixSc(),
       v => {
         AIMIX.sc = v === 'm' ? 'm' : +v;

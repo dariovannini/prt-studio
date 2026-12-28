@@ -4182,7 +4182,7 @@ function pluck(sr) {
   }
   return b;
 }
-function onsets(buf, sens) {
+function onsets(buf, sens, max = 32) {
   const d = buf.getChannelData(0),
     sr = buf.sampleRate,
     hop = Math.round(sr * 0.01),
@@ -4197,7 +4197,7 @@ function onsets(buf, sens) {
       out.push(i / sr);
     avg = avg * 0.9 + e * 0.1;
     prev = e;
-    if (out.length >= 32) break;
+    if (out.length >= max) break;
   }
   return out;
 }
@@ -4246,7 +4246,7 @@ INST.stiva = {
       let off = p.st * D,
         end = p.en * D,
         rate = Math.pow(2, p.tune / 12);
-      if (p.mode === 'classico') rate *= Math.pow(2, (n - p.root) / 12);
+      if (p.mode === 'classico' || (p.mode === 'unico' && p.seg)) rate *= Math.pow(2, (n - p.root) / 12);
       if (p.mode === 'fette') {
         const sl = p.slices.length ? p.slices : [0],
           k = n - 36;
@@ -4444,6 +4444,14 @@ INST.stiva = {
           () => p.loop,
           v => {
             p.loop = v;
+            ap();
+          },
+        ),
+        tgl(
+          'One-shot intonato',
+          () => p.seg,
+          v => {
+            p.seg = v;
             ap();
           },
         ),

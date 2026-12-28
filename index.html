@@ -165,10 +165,14 @@
           ><input id="imp" type="file" accept="audio/*" class="hide" multiple /><button id="exp">
             Esporta WAV</button
           ><button id="expM">Esporta MP3</button
+          ><button id="stepB" class="tglk" title="Scrivi un beat accendendo i passi di una griglia">
+            Step sequencer</button
+          ><button id="rollB" class="tglk" title="Scrivi melodie, bassi e accordi sulla griglia delle note">
+            Piano roll</button
           ><button
             id="kbdB"
             class="tglk"
-            title="Suona le tracce strumento con la tastiera del computer: A-W-S-E-D… e Z/X per l'ottava"
+            title="Mostra la tastiera: si suona con il mouse o con le lettere A-W-S-E-D…, Z e X cambiano ottava"
           >
             Tastiera</button
           ><button id="midiB" class="tglk" title="Collega un controller MIDI">MIDI</button
@@ -214,11 +218,13 @@
           </div>
           <div class="lanes" id="lanes">
             <canvas id="cv"></canvas>
+            <div id="ph" aria-hidden="true"></div>
             <div id="spacer"></div>
           </div>
         </div>
       </section>
     </div>
+    <section class="kbp hide" id="kbp" aria-label="Tastiera"></section>
     <section class="mixp" id="mixp">
       <div
         class="mxsp"
@@ -258,5 +264,8 @@
     <script src="js/05-ai-mix-suoni.js"></script>
     <script src="js/06-ai-beat-progetti-layout.js"></script>
     <script src="js/07-assistente-stem-annulla.js"></script>
+    <script src="js/08-tastiera-piano-roll-beat.js"></script>
+    <script src="js/09-modifica-suoni.js"></script>
+    <script src="js/10-crea-suoni.js"></script>
   </body>
 </html>

@@ -222,9 +222,13 @@ async function recOnBeat() {
   if (!BEAT.lanes) return;
   beatStop();
   const { start } = putBeat(BEAT.bars);
-  let vi = tracks.findIndex(t => !t.inst && /^voce/i.test(t.name));
+  /* la voce va sul canale con l'icona o il nome giusto, poi su quello armato; se non c'è se ne aggiunge uno */
+  const audio = f => tracks.findIndex(t => !t.inst && f(t));
+  let vi = audio(t => t.icon === 'voce' || /^voce/i.test(t.name));
+  if (vi < 0) vi = audio(t => t.arm);
   if (vi < 0) {
-    const t = newTrack('Voce');
+    const t = newTrack(nomeCanale());
+    t.icon = 'voce';
     tracks.push(t);
     if (E) {
       addChain(E, t);
@@ -1400,6 +1404,7 @@ const PAL = [
   '#ffffff',
 ];
 const KEEPW = new Set([
+  'snd',
   'aimix',
   'aibeat',
   'aiset',
@@ -1410,6 +1415,8 @@ const KEEPW = new Set([
   'chord',
   'stems',
   'a2m',
+  'roll',
+  'beat',
 ]);
 function closePlugWins() {
   Object.entries(wins).forEach(([k, w]) => {
@@ -1499,10 +1506,12 @@ function delTrack(i) {
   renderAll();
   status('Canale «' + n + '» eliminato.', 'ok');
 }
+/* i = numero della traccia, oppure rev, dly o mst per i tre canali fissi del mixer */
 function inlineRename(host, i) {
   const t = tracks[i],
     inp = el('input', 'rnm');
-  inp.value = t.name;
+  inp.value = t ? t.name : busName(i);
+  inp.maxLength = 40;
   inp.setAttribute('aria-label', 'Nome del canale');
   host.replaceChildren(inp);
   inp.focus();
@@ -1512,7 +1521,12 @@ function inlineRename(host, i) {
     if (done) return;
     done = true;
     const v = inp.value.trim().slice(0, 40);
-    if (ok && v) t.name = v;
+    if (ok && t && v) t.name = v;
+    if (ok && !t) {
+      /* vuoto = torna il nome di partenza */
+      if (v && v !== BUS[i].name) M.nomi[i] = v;
+      else delete M.nomi[i];
+    }
     chRefresh();
   };
   inp.onkeydown = e => {
@@ -1704,6 +1718,7 @@ let projGen = 0;
 function projChange() {
   projGen++;
   ML.job?.kill();
+  alStop();
 }
 function snapState() {
   const bufs = [],
@@ -1721,7 +1736,7 @@ function snapState() {
       if (Array.isArray(x)) return x.map(walk);
       const o = {};
       Object.keys(x).forEach(k => {
-        if (k === 'pk' || k === 'busy') return;
+        if (k === 'pk' || k === 'busy' || k === 'rid') return;
         const v = walk(x[k]);
         if (v !== undefined) o[k] = v;
       });
@@ -1734,7 +1749,7 @@ function snapState() {
     tracks,
     R,
     D,
-    M: { bus: M.bus, fx: M.fx },
+    M: { bus: M.bus, fx: M.fx, nomi: { ...M.nomi } },
     C,
     BEAT,
     CH: CHT.list,
@@ -1788,6 +1803,7 @@ async function resetAll() {
   Object.keys(D).forEach(k => delete D[k]);
   Object.assign(D, deepCopy(D0));
   M.bus = 0.79;
+  M.nomi = {};
   M.fx.length = 0;
   Object.assign(C, { on: false, a: 0, b: 0 });
   Object.keys(BEAT).forEach(k => delete BEAT[k]);
@@ -1808,7 +1824,7 @@ async function resetAll() {
   $('#cyc').classList.remove('on');
 }
 function finishLoad() {
-  if (!tracks.length) tracks.push(newTrack('Voce'));
+  if (!tracks.length) tracks.push(emptyTrack());
   tracks.forEach(t =>
     t.regions.forEach(r => {
       if (r.buf && !r.pk) r.pk = peaks(r.buf);
@@ -1831,9 +1847,9 @@ const projTitle = () => {
   const b = $('#projB');
   if (b) b.textContent = 'Progetto: ' + PROJ.name;
 };
-/* progetto vuoto: un solo canale «Voce» senza audio, già armato. È anche quello che si trova aprendo l'app */
+/* progetto vuoto: un solo canale audio, «Canale 1», senza audio e già armato. È anche quello che si trova aprendo l'app */
 function emptyTrack() {
-  const v = newTrack('Voce');
+  const v = newTrack(nomeCanale());
   v.arm = true;
   v.icon = 'voce';
   return v;
@@ -1876,7 +1892,7 @@ async function newProject(kind) {
       ? "Progetto d'esempio caricato."
       : kind === 'beat'
         ? 'Nuovo progetto voce + beat: genera il beat in AI Beat, poi registra la voce.'
-        : 'Nuovo progetto vuoto, con un canale «Voce» armato.',
+        : 'Nuovo progetto vuoto, con «Canale 1» pronto per registrare.',
     'ok',
   );
 }
@@ -1970,7 +1986,13 @@ function fixRegion(r) {
       }));
     r.len = numIn(r.len, [0.001, DAY], r.notes.reduce((m, x) => Math.max(m, x.t + x.d), 1));
     delete r.cut;
-  } else if (
+    regBase(r);
+    return r;
+  }
+  r.ed = edFix(r.ed);
+  if (!r.ed) delete r.ed;
+  if (r.orig && !(r.orig instanceof AudioBuffer)) delete r.orig;
+  if (
     r.cut &&
     !(isNum(r.cut.a) && isNum(r.cut.b) && r.cut.a > -0.01 && r.cut.b > r.cut.a && r.cut.b < r.buf.duration + 0.05)
   )
@@ -2060,6 +2082,10 @@ async function applyState(st) {
   if (!['sala', 'plate', 'stanza', 'infinito'].includes(R.type)) R.type = R0.type;
   Object.assign(D, fixPart(st.D, D0, PLIM.D));
   M.bus = numIn(st.M?.bus, [0, 1], 0.79);
+  ['rev', 'dly', 'mst'].forEach(k => {
+    const n = st.M?.nomi?.[k];
+    if (typeof n === 'string' && n.trim()) M.nomi[k] = n.trim().slice(0, 40);
+  });
   fixFx(st.M?.fx).forEach(p => M.fx.push(p));
   fileLost += count(st.M?.fx) - M.fx.length;
   {
@@ -2813,7 +2839,42 @@ $('#imp').onchange = e => {
 };
 $('#exp').onclick = () => exportMix('wav');
 $('#expM').onclick = () => exportMix('mp3');
-$('#bpm').onchange = () => {
+/* tempo cambiato dall'utente: pezzi, note, ciclo e automazione restano sulle stesse battute.
+   L'audio cambia posto ma non durata. Aprendo un progetto o annullando non si sposta niente */
+let bpmWas = +$('#bpm').value || 96;
+function tempoFollow(k) {
+  const was = playing,
+    p = now() * k;
+  if (was) stop();
+  tracks.forEach(t => {
+    t.regions.forEach(r => {
+      r.start *= k;
+      if (!r.notes) return;
+      r.len *= k;
+      r.notes.forEach(x => {
+        x.t *= k;
+        x.d *= k;
+      });
+    });
+    Object.values(t.auto || {}).forEach(P => Array.isArray(P) && P.forEach(x => (x.t *= k)));
+  });
+  C.a *= k;
+  C.b *= k;
+  pos = p;
+  if (was) play();
+}
+$('#bpm').onchange = ev => {
+  const f = $('#bpm');
+  if (ev) {
+    if (recBusy()) {
+      f.value = bpmWas;
+      status('Ferma la registrazione prima di cambiare il tempo.', 'err');
+      return;
+    }
+    f.value = clamp(+f.value || bpmWas, 40, 240);
+    if (+f.value !== bpmWas) tempoFollow(bpmWas / +f.value);
+  }
+  bpmWas = +f.value || 96;
   applyDly(E);
   draw();
   renderInsp();
@@ -2852,9 +2913,10 @@ $('#vMix').onclick = () => {
   draw();
   cullAll();
 };
-const addTrack = k => {
+/* zitto: senza aprire la finestra dello strumento */
+const addTrack = (k, zitto) => {
   const t = newTrack(
-    k ? INST[k].n + ' ' + (tracks.filter(x => x.inst?.k === k).length + 1) : 'Traccia ' + (tracks.length + 1),
+    k ? INST[k].n + ' ' + (tracks.filter(x => x.inst?.k === k).length + 1) : nomeCanale(),
   );
   if (k) t.inst = { k, ...JSON.parse(JSON.stringify(INST[k].def())) };
   tracks.push(t);
@@ -2865,7 +2927,7 @@ const addTrack = k => {
   sel = tracks.length - 1;
   selR = null;
   renderAll();
-  if (k) openInst(sel);
+  if (k && !zitto) openInst(sel);
 };
 $('#addT').onclick = ev =>
   popMenu(ev.currentTarget, [
@@ -2884,20 +2946,14 @@ $('#addT').onclick = ev =>
       'Nuova traccia',
       [
         ['Audio', 'voce, chitarra, file audio', () => addTrack(null)],
-        ...Object.keys(INST).map(k => [INST[k].n, INST[k].s, () => addTrack(k)]),
+        ...['leviatano', ...Object.keys(INST).filter(k => k !== 'leviatano')].map(k => [
+          INST[k].n,
+          INST[k].s,
+          () => addTrack(k),
+        ]),
       ],
     ],
   ]);
-$('#kbdB').onclick = e => {
-  kbdOn = !kbdOn;
-  e.currentTarget.classList.toggle('on', kbdOn);
-  status(
-    kbdOn
-      ? 'Tastiera attiva: A W S E D F T G Y H U J K suonano le note, Z e X cambiano ottava. Le scorciatoie a lettera sono sospese.'
-      : 'Tastiera spenta: scorciatoie di nuovo attive.',
-    'ok',
-  );
-};
 $('#midiB').onclick = midiInit;
 $('#arr').addEventListener('dragover', e => e.preventDefault());
 $('#arr').addEventListener('drop', e => {
@@ -2905,9 +2961,8 @@ $('#arr').addEventListener('drop', e => {
   importFiles([...e.dataTransfer.files]);
 });
 document.addEventListener('keyup', e => {
-  if (!kbdOn) return;
   const k = e.key.toLowerCase();
-  if (k in KMAP) noteOff(kbdOct * 12 + 12 + KMAP[k]);
+  if (k in KMAP) kbKey(k, false);
 });
 document.addEventListener('keydown', e => {
   if (e.target.closest('input,select,textarea,.dial,.ft') || e.metaKey || e.ctrlKey) return;
@@ -2915,12 +2970,11 @@ document.addEventListener('keydown', e => {
   if (kbdOn && e.code !== 'Space' && e.key !== 'Escape') {
     if (k in KMAP) {
       e.preventDefault();
-      if (!e.repeat) noteOn(kbdOct * 12 + 12 + KMAP[k]);
+      if (!e.repeat) kbKey(k, true);
       return;
     }
     if (k === 'z' || k === 'x') {
-      kbdOct = clamp(kbdOct + (k === 'z' ? -1 : 1), 1, 7);
-      status('Ottava ' + kbdOct, 'ok');
+      kbOct(k === 'z' ? -1 : 1);
       return;
     }
     if (k.length === 1) return;
@@ -2950,9 +3004,13 @@ if (innerWidth <= 760) {
   $('#mixp').classList.add('hide');
   $('#vMix').classList.remove('on');
 }
+const inMet = { c: $('#inMeter'), an: () => (inAn ? [inAn] : null) },
+  scrivi = (e, t) => e.textContent !== t && (e.textContent = t);
+let giro = false;
 (function loop() {
   if (playing) {
-    draw();
+    /* registrazione e automazione cambiano mentre suona; il resto si ridisegna solo per sicurezza, una volta al secondo */
+    performance.now() - drawAt > (recording || AUT.on ? 60 : 1000) ? draw() : drawHead();
     const s = lanes.scrollLeft,
       x = now() * pps;
     if (!followOff && (x > s + lanes.clientWidth * 0.85 || x < s)) {
@@ -2963,16 +3021,22 @@ if (innerWidth <= 760) {
   const t = Math.max(0, now()),
     b = beat(),
     q = t / b;
-  $('#tBar').textContent =
-    Math.floor(q / 4) + 1 + ' . ' + ((Math.floor(q) % 4) + 1) + ' . ' + ((Math.floor(q * 4) % 4) + 1);
-  $('#tClk').textContent =
+  scrivi(
+    $('#tBar'),
+    Math.floor(q / 4) + 1 + ' . ' + ((Math.floor(q) % 4) + 1) + ' . ' + ((Math.floor(q * 4) % 4) + 1),
+  );
+  scrivi(
+    $('#tClk'),
     String(Math.floor(t / 3600)).padStart(2, '0') +
-    ':' +
-    String(Math.floor(t / 60) % 60).padStart(2, '0') +
-    ':' +
-    (t % 60).toFixed(1).padStart(4, '0');
-  meters = meters.filter(drawMeter);
-  drawMeter({ c: $('#inMeter'), an: () => (inAn ? [inAn] : null) });
+      ':' +
+      String(Math.floor(t / 60) % 60).padStart(2, '0') +
+      ':' +
+      (t % 60).toFixed(1).padStart(4, '0'),
+  );
+  /* con molte tracce i misuratori si aggiornano un fotogramma sì e uno no: 30 volte al secondo bastano */
+  giro = !giro;
+  if (giro || meters.length < 24) meters = meters.filter(drawMeter);
+  drawMeter(inMet);
   liveDraw = liveDraw.filter(c => c.isConnected);
   if (E) {
     tickAll(E);
@@ -3203,6 +3267,22 @@ const APAR = {
   },
 };
 Object.setPrototypeOf(APAR, null);
+/* le quattro macro di Leviathan: solo sulle tracce che lo usano */
+[0, 1, 2, 3].forEach(
+  i =>
+    (APAR['mac' + (i + 1)] = {
+      l: 'Macro ' + (i + 1),
+      min: 0,
+      max: 1,
+      ok: t => t.inst?.k === 'leviatano',
+      get: t => t.inst?.mac?.[i] ?? 0,
+      f: v => Math.round(v * 100) + '%',
+      nd: n => n.inst?.mac?.[i]?.offset,
+      map: v => v,
+    }),
+);
+const aOk = (t, k) => !!APAR[k] && (!APAR[k].ok || APAR[k].ok(t)),
+  aNome = (t, k) => (/^mac/.test(k) && t.inst?.macN?.[k[3] - 1]) || APAR[k].l;
 const aN = (k, v) => {
   const p = APAR[k];
   return clamp(
@@ -3215,7 +3295,7 @@ const aV = (k, n) => {
   return p.log ? p.min * Math.pow(p.max / p.min, n) : p.min + n * (p.max - p.min);
 };
 const aPts = (t, k) => t?.auto?.[k] || [];
-const isA = (t, k) => aPts(t, k).length > 0;
+const isA = (t, k) => aPts(t, k).length > 0 && aOk(t, k);
 const hasAuto = t => Object.keys(APAR).some(k => isA(t, k));
 const trOn = t => {
   const solo = tracks.some(x => x.solo);
@@ -3247,6 +3327,7 @@ function autoStep(e, a, b, T, init) {
       const P = APAR[k],
         p = P.nd(n),
         v = x => P.map(autoVal(t, k, x), on);
+      if (!p) return;
       if (init) {
         p.cancelScheduledValues(0);
         p.setValueAtTime(v(a), Math.max(0, T(a)));
@@ -3267,6 +3348,7 @@ function autoFix(e, i) {
     if (!isA(t, k)) return;
     const P = APAR[k],
       p = P.nd(n);
+    if (!p) return;
     p.cancelScheduledValues(live && playing ? tn : 0);
     p.setValueAtTime(P.map(autoVal(t, k, live ? now() : 0), on), tn);
   });
@@ -3290,10 +3372,18 @@ function autoSanitize(n) {
       .sort((a, b) => a.t - b.t);
     if (!n.auto[k].length) delete n.auto[k];
   });
-  if (n.av && !APAR[n.av]) n.av = 'vol';
+  if (n.av && !aOk(n, n.av)) n.av = 'vol';
 }
-function autoChanged(ti) {
-  if (E && tracks[ti]) autoFix(E, ti);
+/* tolta: è sparita una curva intera, quindi il comando torna al valore della manopola */
+function autoChanged(ti, tolta) {
+  const n = E?.tr[ti];
+  if (n && tracks[ti]) {
+    if (tolta) {
+      Object.keys(APAR).forEach(k => !isA(tracks[ti], k) && APAR[k].nd(n)?.cancelScheduledValues(ctx.currentTime));
+      applyTrack(E, ti);
+      n.inst?.set(tracks[ti].inst);
+    } else autoFix(E, ti);
+  }
   draw();
 }
 function autoToggle(v) {
@@ -3314,7 +3404,7 @@ function autoSel(t) {
   const s = el('select', 'ap');
   s.setAttribute('aria-label', 'Parametro di automazione');
   s.title = 'Parametro di automazione mostrato sulla corsia';
-  Object.entries(APAR).forEach(([k, p]) => s.add(new Option(p.l + (isA(t, k) ? ' ●' : ''), k)));
+  Object.keys(APAR).forEach(k => aOk(t, k) && s.add(new Option(aNome(t, k) + (isA(t, k) ? ' ●' : ''), k)));
   s.value = t.av || 'vol';
   s.onpointerdown = e => e.stopPropagation();
   s.onclick = e => e.stopPropagation();
@@ -3361,7 +3451,7 @@ function autoDraw(W, sl) {
     cx.lineWidth = 1;
     cx.font = '600 10.5px Inter,sans-serif';
     cx.fillStyle = '#f2c94c';
-    cx.fillText(APAR[k].l + (P.length ? '' : ' · clic per aggiungere un punto'), 6, y0 + TH - 12);
+    cx.fillText(aNome(t, k) + (P.length ? '' : ' · clic per aggiungere un punto'), 6, y0 + TH - 12);
   });
 }
 function autoDown(ev, ti, x, y) {
@@ -3392,7 +3482,7 @@ function autoDown(ev, ti, x, y) {
     if (hit) {
       P.splice(P.indexOf(hit), 1);
       if (!P.length) delete t.auto[k];
-      autoChanged(ti);
+      autoChanged(ti, !P.length);
     }
     return;
   }
@@ -3410,7 +3500,7 @@ function autoDown(ev, ti, x, y) {
   AUT.hot = hit;
   drag = { auto: { t, ti, k, p: hit, nOf } };
   cv.setPointerCapture(ev.pointerId);
-  showTip(ev, APAR[k].l + ' ' + APAR[k].f(aV(k, hit.n)));
+  showTip(ev, aNome(t, k) + ' ' + APAR[k].f(aV(k, hit.n)));
   autoChanged(ti);
 }
 function autoMove(ev, r0) {
@@ -3418,7 +3508,7 @@ function autoMove(ev, r0) {
   A.p.t = Math.max(0, snapT((ev.clientX - r0.left + lanes.scrollLeft) / pps, ev.shiftKey));
   A.p.n = A.nOf(ev.clientY - r0.top);
   aPts(A.t, A.k).sort((a, b) => a.t - b.t);
-  showTip(ev, APAR[A.k].l + ' ' + APAR[A.k].f(aV(A.k, A.p.n)));
+  showTip(ev, aNome(A.t, A.k) + ' ' + APAR[A.k].f(aV(A.k, A.p.n)));
   autoChanged(A.ti);
 }
 /* punti da battute e unità leggibili (usati dall'assistente) */
@@ -3438,7 +3528,10 @@ function autoUnits(k, v) {
 function autoWrite(ti, k, pts, replace = true) {
   const t = tracks[ti],
     b4 = beat() * 4;
-  if (!APAR[k]) throw new Error('parametro «' + k + '» non automatizzabile (vol, pan, rev, dly, hp)');
+  if (!aOk(t, k))
+    throw new Error(
+      'parametro «' + k + '» non automatizzabile (vol, pan, rev, dly, hp; mac1–mac4 sulle tracce Leviathan)',
+    );
   const P = pts
     .map(p => (Array.isArray(p) ? p : [p.bar, p.value]))
     .filter(p => isFinite(+p[0]))

@@ -19,16 +19,14 @@ function schedNotes(e, a, b, list, T) {
     });
   });
 }
+/* armata con uno strumento, poi selezionata, poi la prima che ha uno strumento */
 const instTrack = () => {
   const a = tracks.findIndex(t => t.arm && t.inst);
-  return a >= 0 ? a : tracks[sel]?.inst ? sel : -1;
+  return a >= 0 ? a : tracks[sel]?.inst ? sel : tracks.findIndex(t => t.inst);
 };
 async function noteOn(n, v = 0.85) {
-  const ti = instTrack();
-  if (ti < 0) {
-    status('Seleziona o arma una traccia strumento per suonare.', 'err');
-    return;
-  }
+  let ti = instTrack();
+  if (ti < 0) ti = kbSynth();
   await ensure();
   E.tr[ti]?.inst?.on(n, v);
   held.set(n, ti);
@@ -65,7 +63,10 @@ function finishMidiRec() {
     r = {
       start: recFrom,
       len,
-      notes: m.notes.filter(x => x.t >= 0),
+      /* chi attacca un attimo prima del via (o con il tasto già giù) non perde la nota */
+      notes: m.notes
+        .filter(x => x.t + x.d > 0)
+        .map(x => (x.t < 0 ? { ...x, t: 0, d: Math.max(0.03, x.t + x.d) } : x)),
       name: 'Ripresa MIDI ' + (t.regions.length + 1),
     };
   t.regions.push(r);
@@ -149,7 +150,7 @@ function openInst(i) {
       Object.assign(p, JSON.parse(JSON.stringify(I.pre[n])));
       E?.tr[i]?.inst?.set(p);
     },
-    body: () => [nameRow(I.n, I.s), ...I.ui(p, () => E?.tr[i]?.inst?.set(p), i), keyboardEl()],
+    body: () => [nameRow(I.n, I.s), ...suonoRow(i), ...I.ui(p, () => E?.tr[i]?.inst?.set(p), i), keyboardEl()],
   });
 }
 /* ---------- controller MIDI esterni (Web MIDI) ---------- */
@@ -179,7 +180,8 @@ function midiMsg(id, ev) {
         midiSusp.forEach(n => noteOff(n));
         midiSusp.clear();
       }
-    } else if (d1 === 120 || d1 === 123) midiPanic();
+    } else if (d1 === 1) lvRuota(d2 / 127);
+    else if (d1 === 120 || d1 === 123) midiPanic();
   }
 }
 function midiPanic() {
@@ -252,283 +254,6 @@ async function midiInit() {
     names.length ? 'ok' : 'err',
   );
 }
-/* ---------- piano roll ---------- */
-function openRoll(i, r) {
-  const t = tracks[i],
-    isDr = t.inst?.k === 'tamburo',
-    lo = isDr ? 36 : 24,
-    hi = isDr ? 52 : 96,
-    RHh = isDr ? 18 : 11,
-    KW = isDr ? 92 : 40;
-  let gsz = 0.25,
-    selN = null;
-  const body = () => {
-    const wrap = el('div', 'roll'),
-      c = el('canvas'),
-      vc = el('canvas', 'vel');
-    wrap.append(c);
-    const H = (hi - lo) * RHh;
-    c.style.height = H + 'px';
-    const geo = () => {
-        const W = c.clientWidth;
-        return {
-          W,
-          X: s => KW + (s / r.len) * (W - KW - 6),
-          S: x => ((x - KW) / (W - KW - 6)) * r.len,
-          Y: n => (hi - 1 - n) * RHh,
-          N: y => hi - 1 - Math.floor(y / RHh),
-        };
-      },
-      b = () => beat(),
-      G2 = () => b() * gsz;
-    const paint = () => {
-      const [g, W] = fit(c),
-        q = geo();
-      g.fillStyle = '#17181b';
-      g.fillRect(0, 0, W, H);
-      for (let n = lo; n < hi; n++) {
-        const y = q.Y(n),
-          bk = [1, 3, 6, 8, 10].includes(n % 12);
-        g.fillStyle = bk && !isDr ? '#141517' : '#1b1c20';
-        g.fillRect(KW, y, W - KW, RHh);
-        g.fillStyle = '#0d0d0e';
-        g.fillRect(KW, y + RHh - 1, W - KW, 1);
-        g.fillStyle = isDr ? '#26272b' : bk ? '#222' : '#d9d9dc';
-        g.fillRect(0, y, KW - 2, RHh - 1);
-        g.fillStyle = isDr ? '#c7c7cb' : '#555';
-        g.font = '500 ' + (isDr ? 10 : 8) + 'px Inter,sans-serif';
-        if (isDr) g.fillText(t.inst.pads[n - 36]?.name || '', 4, y + RHh - 5);
-        else if (n % 12 === 0) g.fillText(NOTE(n), 3, y + RHh - 2);
-      }
-      for (let s = 0; s <= r.len + 1e-6; s += G2()) {
-        const x = Math.round(q.X(s)) + 0.5,
-          isB = Math.abs(s / (b() * 4) - Math.round(s / (b() * 4))) < 1e-6,
-          isQ = Math.abs(s / b() - Math.round(s / b())) < 1e-6;
-        g.fillStyle = isB ? '#3a3b40' : isQ ? '#2a2b2f' : '#202125';
-        g.fillRect(x, 0, 1, H);
-      }
-      r.notes.forEach(nt => {
-        if (nt.n < lo || nt.n >= hi) return;
-        const x = q.X(nt.t),
-          w = Math.max(3, q.X(nt.t + nt.d) - x),
-          y = q.Y(nt.n);
-        g.fillStyle = nt === selN ? '#fff' : mix(t.color, 255, 0.25 - nt.v * 0.25);
-        g.globalAlpha = 0.55 + nt.v * 0.45;
-        g.fillRect(x + 0.5, y + 1, w - 1, RHh - 2);
-        g.globalAlpha = 1;
-        g.strokeStyle = '#000a';
-        g.strokeRect(x + 0.5, y + 1.5, w - 1, RHh - 3);
-      });
-      const ph = now() - r.start;
-      if (ph >= 0 && ph <= r.len) {
-        g.fillStyle = '#fff';
-        g.fillRect(Math.round(q.X(ph)), 0, 1, H);
-      }
-      const [v, VW, VH] = fit(vc);
-      v.fillStyle = '#121315';
-      v.fillRect(0, 0, VW, VH);
-      v.fillStyle = '#ffffff60';
-      v.font = '500 10px Inter,sans-serif';
-      v.fillText('velocità', 4, 12);
-      r.notes.forEach(nt => {
-        const x = q.X(nt.t);
-        v.fillStyle = nt === selN ? '#fff' : t.color;
-        v.fillRect(x, VH - nt.v * (VH - 4), 3, nt.v * (VH - 4));
-      });
-    };
-    live(c, () => {
-      if (playing) paint();
-    });
-    reg(c, paint);
-    let dr = null;
-    const at = ev => {
-        const rc = c.getBoundingClientRect();
-        return [ev.clientX - rc.left, ev.clientY - rc.top];
-      },
-      find = (x, y) => {
-        const q = geo();
-        return [...r.notes].reverse().find(nt => {
-          const x0 = q.X(nt.t),
-            x1 = Math.max(x0 + 3, q.X(nt.t + nt.d)),
-            y0 = q.Y(nt.n);
-          return x >= x0 && x <= x1 && y >= y0 && y < y0 + RHh;
-        });
-      };
-    const aud = n => {
-      if (E?.tr[i]?.inst) {
-        const v2 = E.tr[i].inst.note(ctx.currentTime + 0.01, n, 0.8, 0.2);
-      }
-    };
-    c.addEventListener('pointerdown', async ev => {
-      if (!ctx) await ensure();
-      const [x, y] = at(ev),
-        q = geo();
-      if (x < KW) {
-        aud(q.N(y));
-        return;
-      }
-      const h2 = find(x, y);
-      try {
-        c.setPointerCapture(ev.pointerId);
-      } catch (_) {}
-      if (h2 && (ev.altKey || ev.button === 2)) {
-        r.notes.splice(r.notes.indexOf(h2), 1);
-        selN = null;
-        paint();
-        draw();
-        return;
-      }
-      if (h2) {
-        selN = h2;
-        const x1 = q.X(h2.t + h2.d);
-        dr = { nt: h2, mode: x > x1 - 6 ? 'len' : 'move', dx: q.S(x) - h2.t, n0: h2.n, y0: y };
-      } else {
-        const s = Math.floor(q.S(x) / G2()) * G2(),
-          nt = {
-            t: clamp(s, 0, r.len - G2()),
-            d: isDr ? b() / 4 : G2(),
-            n: clamp(q.N(y), lo, hi - 1),
-            v: 0.85,
-          };
-        r.notes.push(nt);
-        selN = nt;
-        dr = { nt, mode: 'len' };
-      }
-      aud(selN.n);
-      paint();
-      draw();
-    });
-    c.addEventListener('pointermove', ev => {
-      const [x, y] = at(ev),
-        q = geo();
-      if (!dr) {
-        const h2 = find(x, y);
-        c.style.cursor = h2 ? (x > q.X(h2.t + h2.d) - 6 ? 'ew-resize' : 'grab') : 'crosshair';
-        return;
-      }
-      const nt = dr.nt;
-      if (dr.mode === 'len') nt.d = Math.max(G2() / 2, Math.round((q.S(x) - nt.t) / G2()) * G2() || G2());
-      else {
-        nt.t = clamp(Math.round((q.S(x) - dr.dx) / G2()) * G2(), 0, r.len - nt.d / 4);
-        const nn = clamp(q.N(y), lo, hi - 1);
-        if (nn !== nt.n) {
-          nt.n = nn;
-          aud(nn);
-        }
-      }
-      paint();
-      draw();
-    });
-    c.addEventListener('pointerup', () => {
-      dr = null;
-    });
-    c.addEventListener('contextmenu', ev => ev.preventDefault());
-    c.addEventListener('dblclick', ev => {
-      const [x, y] = at(ev),
-        h2 = find(x, y);
-      if (h2) {
-        r.notes.splice(r.notes.indexOf(h2), 1);
-        selN = null;
-        paint();
-        draw();
-      }
-    });
-    vc.addEventListener('pointerdown', ev => {
-      vc.setPointerCapture(ev.pointerId);
-      const f = e2 => {
-        const rc = vc.getBoundingClientRect(),
-          q = geo(),
-          x = e2.clientX - rc.left;
-        let best = null,
-          bd = 10;
-        r.notes.forEach(nt => {
-          const d = Math.abs(q.X(nt.t) - x);
-          if (d < bd) {
-            bd = d;
-            best = nt;
-          }
-        });
-        if (best) {
-          best.v = clamp(1 - (e2.clientY - rc.top) / rc.height, 0.05, 1);
-          selN = best;
-          paint();
-        }
-      };
-      f(ev);
-      vc.onpointermove = f;
-    });
-    vc.addEventListener('pointerup', () => (vc.onpointermove = null));
-    const qz = el('button', null, 'Quantizza');
-    qz.onclick = () => {
-      r.notes.forEach(nt => {
-        nt.t = Math.round(nt.t / G2()) * G2();
-      });
-      paint();
-      draw();
-    };
-    const ln = pick(
-      [
-        [1, '1 battuta'],
-        [2, '2 battute'],
-        [4, '4 battute'],
-        [8, '8 battute'],
-        [16, '16 battute'],
-      ],
-      () => Math.round(r.len / (b() * 4)),
-      v => {
-        r.len = +v * b() * 4;
-        paint();
-        draw();
-      },
-      'Lunghezza regione',
-    );
-    const gs = pick(
-      [
-        [1, 'griglia 1/4'],
-        [0.5, '1/8'],
-        [0.25, '1/16'],
-        [0.125, '1/32'],
-      ],
-      () => gsz,
-      v => {
-        gsz = +v;
-        paint();
-      },
-      'Griglia',
-    );
-    const nm = el('input', 'tname');
-    nm.value = r.name;
-    nm.setAttribute('aria-label', 'Nome regione');
-    nm.oninput = () => {
-      r.name = nm.value;
-      draw();
-    };
-    setTimeout(() => {
-      wrap.scrollTop = Math.max(0, (hi - 72) * RHh - wrap.clientHeight / 2);
-      paint();
-    }, 0);
-    return [
-      row(
-        nm,
-        gs,
-        ln,
-        qz,
-        el('span', 'sp'),
-        el('span', 'plab', 'clic aggiunge · trascina sposta · bordo destro allunga · doppio clic toglie'),
-      ),
-      wrap,
-      vc,
-    ];
-  };
-  shell('roll' + i + '_' + t.regions.indexOf(r), {
-    n: 'Editor note',
-    sk: 'pr',
-    w: 780,
-    title: 'Editor note · ' + t.name,
-    body,
-  });
-}
-
 /* ---------- region tools: pitch editing and restoration ---------- */
 const wait = () => new Promise(r => setTimeout(r, 30));
 function monoDown(buf, target) {
@@ -688,6 +413,7 @@ function psola(buf, fr, hop, ratio) {
 }
 function setBuf(ti, r, b) {
   r.orig = r.orig || r.buf;
+  delete r.ed;
   r.buf = b;
   r.pk = peaks(b);
   draw();

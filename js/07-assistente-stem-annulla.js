@@ -318,7 +318,7 @@ async function chatOp(a) {
         if (!k) throw new Error('strumento «' + a.instrument + '» non trovato');
       }
       const t = newTrack(
-        a.name ? String(a.name).slice(0, 40) : k ? INST[k].n : 'Traccia ' + (tracks.length + 1),
+        a.name ? String(a.name).slice(0, 40) : k ? INST[k].n : nomeCanale(),
       );
       if (k) t.inst = { k, ...JSON.parse(JSON.stringify(INST[k].def())) };
       tracks.push(t);
@@ -383,7 +383,7 @@ async function chatOp(a) {
     case 'bpm': {
       const v = Math.round(+a.value);
       if (!(v >= 40 && v <= 240)) throw new Error('BPM fuori intervallo (40–240)');
-      setBpm(v);
+      setBpm(v, true);
       return 'tempo a ' + v + ' BPM';
     }
     case 'chords': {
@@ -421,8 +421,7 @@ async function chatOp(a) {
         k = String(a.param || 'all').toLowerCase();
       if (k === 'all') delete t.auto;
       else if (t.auto) delete t.auto[k];
-      autoIdle();
-      applyTrack(E, i);
+      autoChanged(i, true);
       return (
         'automazione ' +
         (k === 'all' ? '' : APAR[k]?.l.toLowerCase() + ' ') +
@@ -1803,31 +1802,36 @@ function audioRegOf(i) {
 }
 
 /* ===== Annulla / Ripeti globale (Ctrl+Z, Ctrl+Shift+Z / Ctrl+Y) ===== */
+/* ogni audio ha un numero suo per tutta la sessione: sostituirne uno è sempre una modifica */
+const bufN = new WeakMap();
+let bufTot = 0;
 function histSer() {
-  const bm = new Map(),
+  const bm = bufN,
     walk = x => {
       if (x == null || typeof x !== 'object') return typeof x === 'function' ? undefined : x;
       if (x instanceof AudioBuffer) {
-        if (!bm.has(x)) bm.set(x, bm.size);
+        if (!bm.has(x)) bm.set(x, ++bufTot);
         return '#b' + bm.get(x);
       }
       if (ArrayBuffer.isView(x)) return x.length + ':' + (x[0] || 0) + ':' + (x[x.length >> 1] || 0);
       if (Array.isArray(x)) return x.map(walk);
       const o = {};
       Object.keys(x).forEach(k => {
-        if (k === 'pk' || k === 'busy') return;
+        if (k === 'pk' || k === 'busy' || k === 'rid') return;
         const v = walk(x[k]);
         if (v !== undefined) o[k] = v;
       });
       return o;
     };
-  return JSON.stringify(walk({ t: tracks, f: M.fx, b: M.bus, bpm: +$('#bpm').value, ch: CHT.list, R, D }));
+  return JSON.stringify(walk({ t: tracks, f: M.fx, b: M.bus, bpm: +$('#bpm').value, ch: CHT.list, R, D, n: M.nomi }));
 }
 function histSnap() {
+  ridAll();
   return {
     tracks: deepCopy(tracks),
     Mfx: deepCopy(M.fx),
     Mbus: M.bus,
+    Mnomi: { ...M.nomi },
     bpm: +$('#bpm').value,
     ch: deepCopy(CHT.list),
     R: deepCopy(R),
@@ -1868,50 +1872,71 @@ function histRec() {
 }
 async function histApply(S) {
   HIST.busy = true;
+  alStop();
   try {
     const wasP = playing,
       p = wasP ? now() : pos;
     if (playing) stop();
+    /* il ciclo non fa parte della cronologia: se torna un altro tempo resta sulle stesse battute */
+    const k = +$('#bpm').value / S.bpm || 1;
+    C.a *= k;
+    C.b *= k;
     tracks.length = 0;
     deepCopy(S.tracks).forEach(t => tracks.push(t));
     M.fx.length = 0;
     deepCopy(S.Mfx).forEach(p => M.fx.push(p));
     M.bus = S.Mbus;
+    M.nomi = { ...S.Mnomi };
     Object.keys(R).forEach(k => delete R[k]);
     Object.assign(R, deepCopy(S.R));
     Object.keys(D).forEach(k => delete D[k]);
     Object.assign(D, deepCopy(S.D));
     setBpm(S.bpm);
     CHT.list = deepCopy(S.ch);
+    /* le finestre degli strumenti si riaprono dov'erano, con i valori tornati indietro */
+    const strum = Object.keys(wins)
+      .filter(k => /^inst\d+$/.test(k) && wins[k]?.isConnected)
+      .sort((a, b) => wins[a].style.zIndex - wins[b].style.zIndex)
+      .map(k => [+k.slice(4), wins[k].style.cssText, wins[k].className, wins[k].querySelector('.pwb').scrollTop]);
     closePlugWins();
     rebuildEngine();
     sel = clamp(S.sel ?? sel, 0, tracks.length - 1);
     selR = null;
+    /* il canale nell'inspector si ridisegna anche se il numero è lo stesso: il nome può essere cambiato */
+    $('#iStr').dataset.k = '';
     renderAll();
     draw();
     refresh();
+    edFresh();
+    strum.forEach(([i, css, cl, y]) => {
+      const q = tracks[i]?.inst;
+      if (!q || cl !== 'pw sk-' + INST[q.k].sk) return;
+      openInst(i);
+      wins['inst' + i].style.cssText = css;
+      wins['inst' + i].querySelector('.pwb').scrollTop = y;
+    });
     HIST.sig = histSer();
-    if (wasP) {
-      pos = p;
-      await play();
-    }
+    pos = p * k;
+    if (wasP) await play();
   } finally {
     HIST.busy = false;
     histBtns();
   }
 }
 async function undo() {
-  if (histRec()) return;
-  if (!HIST.u.length || HIST.busy) {
-    status('Niente da annullare.');
-    return;
-  }
+  if (histRec() || HIST.busy) return;
   clearTimeout(HIST.t);
+  /* l'ultima modifica può non essere ancora in cronologia: va messa prima di contare i passi */
   const g = histSer();
-  if (g !== HIST.sig) {
+  if (g !== HIST.sig && HIST.cur) {
     HIST.u.push(HIST.cur);
+    HIST.r = [];
     HIST.cur = histSnap();
     HIST.sig = g;
+  }
+  if (!HIST.u.length) {
+    status('Niente da annullare.');
+    return;
   }
   HIST.r.push(HIST.cur);
   HIST.cur = HIST.u.pop();

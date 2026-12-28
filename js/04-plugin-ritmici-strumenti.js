@@ -1609,6 +1609,8 @@ function arpSeq(chord, A) {
 }
 const arpPickAt = (seq, idx, A) =>
   A.mode === 'casuale' ? seq[hash1(idx) % seq.length] : seq[((idx % seq.length) + seq.length) % seq.length];
+/* la voce giusta per lo strumento: solo Leviathan ha i collegamenti di modulazione */
+const voxOf = P => (P.mat ? lvVoice : synthVoice);
 function arpNote(ac, P, out, n, v, when, dur) {
   const A = P.arp,
     g = A.rate * beat(),
@@ -1627,11 +1629,11 @@ function arpNote(ac, P, out, n, v, when, dur) {
     if (len < 0.01) continue;
     if (A.mode === 'accordo') {
       for (let o = 0; o < Math.max(1, A.oct); o++)
-        vs.push(synthVoice(ac, P, out, n + 12 * o, v, at, len, null));
+        vs.push(voxOf(P)(ac, P, out, n + 12 * o, v, at, len, null));
       continue;
     }
     const e = arpPickAt(arpSeq(chord, A), k, A);
-    if (e && e.b === n) vs.push(synthVoice(ac, P, out, e.n, v, at, len, null));
+    if (e && e.b === n) vs.push(voxOf(P)(ac, P, out, e.n, v, at, len, null));
   }
   return {
     n,
@@ -1665,11 +1667,11 @@ function arpLive(ac, getP, out) {
       if (A.mode === 'accordo')
         chord.forEach(n => {
           for (let o = 0; o < Math.max(1, A.oct); o++)
-            synthVoice(ac, P, out, n + 12 * o, held.get(n), at, len, null);
+            voxOf(P)(ac, P, out, n + 12 * o, held.get(n), at, len, null);
         });
       else {
         const e = arpPickAt(arpSeq(chord, A), nextK, A);
-        if (e) synthVoice(ac, P, out, e.n, held.get(e.b) || 0.8, at, len, null);
+        if (e) voxOf(P)(ac, P, out, e.n, held.get(e.b) || 0.8, at, len, null);
       }
       nextK++;
     }
@@ -1974,7 +1976,8 @@ const LIB = [
   ],
   ['Batterie', Object.keys(RITMI).map(r => ['tamburo', '#' + r])],
 ];
-function libAdd(k, pn) {
+/* mio: i valori di un suono salvato da chi usa l'app */
+function libAdd(k, pn, mio) {
   addTrack(k);
   const i = sel,
     t = tracks[i];
@@ -1990,8 +1993,8 @@ function libAdd(k, pn) {
       }),
     );
     t.name = 'Batteria ' + pn.slice(1);
-  } else if (pn && INST[k].pre?.[pn]) {
-    Object.assign(t.inst, JSON.parse(JSON.stringify(INST[k].pre[pn])));
+  } else if (mio || (pn && INST[k].pre?.[pn])) {
+    Object.assign(t.inst, mio || JSON.parse(JSON.stringify(INST[k].pre[pn])));
     E?.tr[i]?.inst?.set(t.inst);
     t.name = pn;
   }
@@ -2000,12 +2003,17 @@ function libAdd(k, pn) {
   refresh();
   status('Suono aggiunto: ' + t.name + '.', 'ok');
 }
-async function libPlay(k, pn) {
+let libStop = null;
+async function libPlay(k, pn, mio) {
   await ensure();
+  /* un ascolto per volta */
+  libStop?.();
   const g = G(ctx, 0.9);
   g.connect(liveOut());
   const p = JSON.parse(JSON.stringify(INST[k].def()));
-  if (pn && pn[0] !== '#' && INST[k].pre?.[pn]) Object.assign(p, JSON.parse(JSON.stringify(INST[k].pre[pn])));
+  if (mio) Object.assign(p, deepCopy(mio));
+  else if (pn && pn[0] !== '#' && INST[k].pre?.[pn])
+    Object.assign(p, JSON.parse(JSON.stringify(INST[k].pre[pn])));
   const I = INST[k].mk(ctx, p, g, E);
   I.set(p);
   const t = ctx.currentTime + 0.05,
@@ -2025,13 +2033,15 @@ async function libPlay(k, pn) {
       [2, 43, 0.9],
       [3, 41, 0.9],
     ].forEach(([o, n, d]) => I.note(t + o * b, n, 0.9, d * b));
-  } else if (k === 'coro') I.note(t, 60, 0.85, b * 4);
+  } else if (k === 'coro' || p.solo) I.note(t, 60, 0.85, b * 4);
+  else if (p.mat && p.o[0].oct < 0 && !p.arp.on)
+    [48, 48, 51, 46].forEach((n, j) => I.note(t + j * b, n, 0.85, b * 0.95));
   else if (p.arp?.on) {
     const A = p.arp,
       gS = A.rate * b;
     for (let s = 0; s < 16; s++) {
       const e = arpPickAt(arpSeq([60, 64, 67], A), s, A);
-      synthVoice(ctx, p, g, e.n, 0.8, t + s * gS, gS * A.gate, null);
+      voxOf(p)(ctx, p, g, e.n, 0.8, t + s * gS, gS * A.gate, null);
     }
   } else {
     const low = /Bass|Sub|808/.test(pn) ? -24 : 0;
@@ -2042,15 +2052,19 @@ async function libPlay(k, pn) {
       [3, [55, 59, 62]],
     ].forEach(([o, ch]) => ch.forEach(n => I.note(t + o * b, n + low, 0.75, b * 0.9)));
   }
-  setTimeout(
-    () => {
+  const via = () => {
+    clearTimeout(tm);
+    if (libStop === via) libStop = null;
+    ST(g.gain, 0, ctx);
+    setTimeout(() => {
       try {
         I.all?.();
         g.disconnect();
       } catch (_) {}
-    },
-    (b * 4 + 3) * 1000,
-  );
+    }, 120);
+  };
+  const tm = setTimeout(via, (b * 4 + 3) * 1000);
+  libStop = via;
 }
 function openLib() {
   let q = '';
@@ -2068,6 +2082,8 @@ function openLib() {
       srch.value = q;
       const fill = () => {
         box.replaceChildren();
+        const mie = miSezione(q);
+        if (mie) box.append(mie);
         LIB.forEach(([cat, items]) => {
           const its = items.filter(([k, pn]) =>
             (INST[k].n + ' ' + pn + ' ' + cat).toLowerCase().includes(q.toLowerCase()),
@@ -2105,12 +2121,24 @@ function openLib() {
       fill();
       const dl = el('button', 'acc', 'Scarica altri suoni…');
       dl.onclick = openStore;
+      const im = el('button', null, 'Apri un suono ricevuto…');
+      im.title = 'Un file .prtsuono che ti ha mandato qualcuno';
+      im.onclick = () => {
+        const f = el('input');
+        f.type = 'file';
+        f.accept = '.prtsuono';
+        f.multiple = true;
+        f.onchange = async () => {
+          for (const x of f.files) await miImporta(x);
+        };
+        f.click();
+      };
       return [
         nameRow(
           'Libreria suoni',
           'Preset pronti degli strumenti PRT: ▶ per ascoltare, clic sul nome per creare la traccia',
         ),
-        row(srch, dl),
+        row(srch, dl, im),
         box,
       ];
     },
@@ -2665,7 +2693,7 @@ function mergeKnown(o, v, S) {
   }
   return n;
 }
-const fxScTarget = sc => (sc === 'm' ? 'Stereo Out' : tracks[sc]?.name || '');
+const fxScTarget = sc => (sc === 'm' ? busName('mst') : tracks[sc]?.name || '');
 let UNDO = null;
 function aiSnap(sc) {
   UNDO = { sc, list: JSON.parse(JSON.stringify(fxList(sc))) };
@@ -3757,10 +3785,11 @@ async function estKey(buf) {
     }
   return best;
 }
-const setBpm = v => {
+/* segui: i pezzi restano sulle stesse battute, come quando il tempo lo cambia l'utente */
+const setBpm = (v, segui) => {
   v = Math.round(clamp(+v || 96, 40, 240));
   if (+$('#bpm').value !== v) {
     $('#bpm').value = v;
-    $('#bpm').onchange();
+    $('#bpm').onchange(segui);
   }
 };
