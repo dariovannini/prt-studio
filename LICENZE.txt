@@ -1,0 +1,11 @@
+PRT STUDIO · componenti di terzi usati nel sito
+
+multilingual-e5-small (Microsoft; Wang e altri, «Multilingual E5 Text Embeddings», 2024) · MIT · scaricato da Hugging Face (intfloat/multilingual-e5-small) solo se l'utente attiva l'IA
+ONNX Runtime Web 1.22.0 (Microsoft Corporation) · MIT
+Demucs v4, htdemucs (Meta) · MIT
+Basic Pitch (Spotify) · Apache 2.0
+TensorFlow.js, incluso in lib/basicpitch.js (Google LLC) · Apache 2.0
+lamejs 1.2.1 · LGPL · caricato da cdnjs quando si esporta in MP3
+Font Inter · SIL Open Font License · testo in font/LICENSE-Inter-OFL.txt
+Suoni FluidR3_GM (Frank Wen) · Creative Commons Attribuzione 3.0
+Pianoforte Steinway e batterie, Versilian Community Sample Library (VCSL) · CC0

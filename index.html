@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="it">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>PRT STUDIO</title>
+    <link rel="icon" type="image/png" sizes="256x256" href="img/icona.png" />
+    <link rel="icon" type="image/png" href="img/icona-64.png" />
+    <link rel="apple-touch-icon" href="img/icona-180.png" />
+    <meta name="description" content="PRT STUDIO: fai musica nel browser. Tracce audio e MIDI, piano roll, 15 plugin, strumenti, AI Mix e AI Beat con intelligenza artificiale open source che gira sul tuo computer." />
+    <link rel="preload" href="font/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="css/prt.css" />
+  </head>
+  <body>
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <defs>
+        <radialGradient id="kg-gr" cx="40%" cy="30%" r="80%">
+          <stop offset="0" stop-color="#6a6b70" />
+          <stop offset=".55" stop-color="#3b3c40" />
+          <stop offset="1" stop-color="#1f1f22" />
+        </radialGradient>
+        <radialGradient id="kg-st" cx="40%" cy="30%" r="80%">
+          <stop offset="0" stop-color="#f2f2f2" />
+          <stop offset=".5" stop-color="#b9bcc0" />
+          <stop offset="1" stop-color="#6c7075" />
+        </radialGradient>
+        <radialGradient id="kg-am" cx="40%" cy="30%" r="80%">
+          <stop offset="0" stop-color="#5a4434" />
+          <stop offset=".6" stop-color="#2d211a" />
+          <stop offset="1" stop-color="#140e0a" />
+        </radialGradient>
+        <radialGradient id="kg-au" cx="40%" cy="30%" r="80%">
+          <stop offset="0" stop-color="#fff1c4" />
+          <stop offset=".5" stop-color="#d4a53c" />
+          <stop offset="1" stop-color="#6e5216" />
+        </radialGradient>
+        <radialGradient id="kg-cr" cx="40%" cy="30%" r="80%">
+          <stop offset="0" stop-color="#4a4038" />
+          <stop offset=".6" stop-color="#2a241f" />
+          <stop offset="1" stop-color="#110e0c" />
+        </radialGradient>
+      </defs>
+    </svg>
+    <header class="cb">
+      <div class="cl">
+        <div class="brand">
+          <img class="logo" src="img/logo-128.png" alt="" width="26" height="26" />PRT STUDIO
+        </div>
+        <button class="ib on" id="vIns" title="Inspector (I)" aria-label="Mostra inspector">
+          <svg class="i" viewBox="0 0 16 16"><path d="M1 2h14v12H1zm1.5 1.5v9h3v-9z" /></svg>
+        </button>
+        <button class="ib on" id="vMix" title="Mixer (X)" aria-label="Mostra mixer">
+          <svg class="i" viewBox="0 0 16 16">
+            <path
+              d="M3 1h1.5v5H6v2.5H1.5V6H3zm0 9h1.5v5H3zM7.3 1h1.5v8H10v2.5H6V9h1.3zm0 12h1.5v2H7.3zM11.5 1H13v2h1.5v2.5H10V3h1.5zm0 6H13v8h-1.5z"
+            />
+          </svg>
+        </button>
+      </div>
+      <div class="cl">
+        <div class="tg">
+          <button id="rew" aria-label="Torna all'inizio" title="Inizio (Invio)">
+            <svg class="i" viewBox="0 0 16 16"><path d="M2 2h2v12H2zm12 0v12L5 8z" /></svg>
+          </button>
+          <button id="stop" aria-label="Ferma" title="Stop">
+            <svg class="i" viewBox="0 0 16 16"><path d="M3 3h10v10H3z" /></svg>
+          </button>
+          <button id="play" aria-label="Riproduci" title="Play (Spazio)">
+            <svg class="i" viewBox="0 0 16 16"><path d="M4 2l10 6-10 6z" /></svg>
+          </button>
+          <button id="rec" aria-label="Registra" title="Registra (R)">
+            <svg class="i" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5" /></svg>
+          </button>
+          <button id="cyc" aria-label="Ciclo" title="Ciclo (C)">
+            <svg class="i" viewBox="0 0 16 16">
+              <path
+                d="M3 6a4 4 0 0 1 4-4h4V0l4 3.5L11 7V5H7a1 1 0 0 0-1 1v1H3zm10 4a4 4 0 0 1-4 4H5v2l-4-3.5L5 9v2h4a1 1 0 0 0 1-1V9h3z"
+              />
+            </svg>
+          </button>
+        </div>
+        <div class="lcd">
+          <div class="lc"><b id="tBar">1 . 1 . 1</b><small>posizione</small></div>
+          <div class="lc"><b class="sm" id="tClk">00:00:00.0</b><small>tempo</small></div>
+          <div class="lc">
+            <input id="bpm" type="number" min="40" max="240" value="96" aria-label="BPM" /><small>bpm</small>
+          </div>
+          <div class="lc"><b class="sm">4/4</b><small>metro</small></div>
+        </div>
+        <div class="tg">
+          <button id="metro" aria-label="Metronomo" title="Metronomo (K)">
+            <svg class="i" viewBox="0 0 16 16">
+              <path d="M6 1h4l3 14H3zm1.2 2L5.3 12h5.4l-.6-2.8L12 5.5l-.8-.6-1.5 2.8L8.8 3z" />
+            </svg>
+          </button>
+          <button
+            id="mon"
+            aria-label="Ascolto ingresso"
+            title="Ascolta l'ingresso con gli effetti (usa le cuffie)"
+          >
+            <svg class="i" viewBox="0 0 16 16">
+              <path d="M8 2a6 6 0 0 0-6 6v5h3V9H3.5V8a4.5 4.5 0 0 1 9 0v1H11v4h3V8a6 6 0 0 0-6-6z" />
+            </svg>
+          </button>
+        </div>
+      </div>
+      <div class="cr">
+        <button id="mic">Collega ingresso</button>
+        <select id="inDev" aria-label="Ingresso audio">
+          <option value="">Ingresso predefinito</option>
+        </select>
+        <select id="inCh" aria-label="Canale di ingresso">
+          <option value="L">In 1</option>
+          <option value="R">In 2</option>
+          <option value="st">In 1-2</option>
+        </select>
+        <input
+          id="monVol"
+          type="range"
+          min="0"
+          max="1.5"
+          step="0.01"
+          value="1"
+          aria-label="Volume ascolto in cuffia"
+          title="Volume ascolto in cuffia (doppio clic: 0 dB)"
+        />
+        <canvas class="im" id="inMeter" width="64" height="6" aria-label="Livello ingresso"></canvas>
+        <select id="outDev" aria-label="Uscita audio">
+          <option value="">Uscita predefinita</option>
+        </select>
+        <select
+          id="outCh"
+          aria-label="Canali di uscita"
+          title="Uscite della scheda audio (es. cuffie)"
+          hidden
+        >
+          <option value="0">Out 1-2</option>
+        </select>
+      </div>
+    </header>
+    <nav class="aibar" id="aibar" aria-label="Motori DSP e moduli IA">
+      <span class="abl">Motori</span><span class="abs" id="aiSep"></span
+      ><button class="aitab" id="aiChatB" title="Assistente in chat: modifica il progetto a parole">
+        Assistente</button
+      ><button class="aitab" id="aiMixB" title="Assistente di mix IA: analisi e preset da una frase">
+        AI Mix</button
+      ><button class="aitab" id="aiBeatB" title="Generatore di beat IA con step sequencer">AI Beat</button
+      ><button id="aiSetB" title="Impostazioni IA: IA open source, motore locale o API Key">Impostazioni IA</button
+      ><span class="abm" id="aiModeL"></span>
+    </nav>
+    <div class="main">
+      <aside class="insp" id="insp">
+        <h4 id="iTitle">Traccia</h4>
+        <div class="ireg" id="iReg"></div>
+        <div class="istr" id="iStr"></div>
+      </aside>
+      <div
+        class="spl"
+        id="splIns"
+        title="Trascina per allargare o stringere l'inspector · tutto a sinistra: si chiude · doppio clic: dimensione iniziale"
+      ></div>
+      <section class="ed">
+        <div class="atb">
+          <button id="addT">+ Traccia</button><button id="impB">Importa audio…</button
+          ><input id="imp" type="file" accept="audio/*" class="hide" multiple /><button id="exp">
+            Esporta WAV</button
+          ><button id="expM">Esporta MP3</button
+          ><button
+            id="kbdB"
+            class="tglk"
+            title="Suona le tracce strumento con la tastiera del computer: A-W-S-E-D… e Z/X per l'ottava"
+          >
+            Tastiera</button
+          ><button id="midiB" class="tglk" title="Collega un controller MIDI">MIDI</button
+          ><button id="autB" class="tglk" title="Mostra e modifica le curve di automazione (A)">
+            Automazione</button
+          ><button
+            id="chdB"
+            class="tglk"
+            title="Traccia accordi: progressione che basso, accordi e melodia seguono"
+          >
+            Accordi</button
+          ><span class="hist"
+            ><button id="undoB" title="Annulla l'ultima modifica (⌘Z / Ctrl+Z)" disabled>
+              <svg class="i" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M6 2.5 2.5 6 6 9.5M3 6h6.5a3.75 3.75 0 0 1 0 7.5H6" /></svg
+              >Annulla</button
+            ><button id="redoB" title="Ripeti la modifica annullata (⇧⌘Z / Ctrl+Shift+Z)" disabled>
+              Ripeti<svg class="i" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M10 2.5 13.5 6 10 9.5M13 6H6.5a3.75 3.75 0 0 0 0 7.5H10" />
+              </svg></button
+          ></span>
+          <span class="sp"></span>
+          <label for="snap"
+            >Griglia
+            <select id="snap">
+              <option value="bar">Battuta</option>
+              <option value="beat">Battito</option>
+              <option value="16" selected>1/16</option>
+              <option value="off">Libera</option>
+            </select></label
+          >
+          <label for="zoom">Zoom <input id="zoom" type="range" min="6" max="300" value="40" /></label>
+        </div>
+        <div class="arr" id="arr">
+          <div class="heads">
+            <div class="rh">Tracce</div>
+            <div id="heads"></div>
+            <div
+              class="hdsp"
+              id="splHd"
+              title="Trascina per allargare o stringere le intestazioni delle tracce · doppio clic: dimensione iniziale"
+            ></div>
+          </div>
+          <div class="lanes" id="lanes">
+            <canvas id="cv"></canvas>
+            <div id="spacer"></div>
+          </div>
+        </div>
+      </section>
+    </div>
+    <section class="mixp" id="mixp">
+      <div
+        class="mxsp"
+        id="splMix"
+        title="Trascina per alzare o abbassare il mixer · tutto in basso: resta solo questa riga · doppio clic: altezza iniziale"
+      ></div>
+      <div class="mixh">
+        Mixer
+        <span style="font-weight: 400; color: var(--dim)"
+          >clic su uno slot per aprire il plugin · «+ Plugin» ne aggiunge uno</span
+        ><span class="lay"
+          ><label for="layTh">Altezza tracce</label
+          ><input type="range" id="layTh" min="34" max="180" step="2" /><label for="laySt"
+            >Larghezza canali</label
+          ><input type="range" id="laySt" min="72" max="170" step="2" /><button
+            id="layRst"
+            class="mini"
+            title="Riporta inspector, tracce e mixer alle dimensioni iniziali"
+          >
+            Layout iniziale
+          </button></span
+        >
+      </div>
+      <div class="mix" id="mix"></div>
+    </section>
+    <footer class="stb">
+      <span id="st"
+        >Pronto. Collega l'ingresso e premi Registra, oppure importa un audio o crea un beat.</span
+      ><span id="eng">Audio spento</span>
+    </footer>
+    <div id="tip"></div>
+    <script src="js/01-motore-audio-interfaccia.js"></script>
+    <script src="js/02-plugin.js"></script>
+    <script src="js/03-strumenti-editor-plugin-voce.js"></script>
+    <script src="js/03b-ia-open-source.js"></script>
+    <script src="js/04-plugin-ritmici-strumenti.js"></script>
+    <script src="js/05-ai-mix-suoni.js"></script>
+    <script src="js/06-ai-beat-progetti-layout.js"></script>
+    <script src="js/07-assistente-stem-annulla.js"></script>
+  </body>
+</html>
