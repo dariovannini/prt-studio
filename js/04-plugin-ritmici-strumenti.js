@@ -3611,7 +3611,7 @@ async function renderMaster(raw, maxS, list = M.fx) {
     e = { ac: oc, tr: [], mfx: new Map() };
   e.master = oc.createGain();
   e.lim = mLim(oc);
-  e.lim.connect(oc.destination);
+  tetto(oc, e.lim).connect(oc.destination);
   const s = oc.createBufferSource();
   s.buffer = raw;
   s.connect(e.master);

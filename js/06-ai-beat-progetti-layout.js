@@ -1427,7 +1427,7 @@ function rebuildEngine() {
   if (!ctx || !E) return;
   if (playing) stop();
   try {
-    E.lim.disconnect();
+    E.out.disconnect();
   } catch (_) {}
   try {
     E.lfo.stop();
@@ -2351,6 +2351,7 @@ const AUTO = {
   last: Date.now(),
   busy: false,
   found: null,
+  detto: false,
   err: '',
 };
 const hhmm = t => new Date(t).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
@@ -2362,7 +2363,7 @@ function autoBadge() {
   if (IDB_OK === false || !AUTO.min) {
     t = IDB_OK === false ? '' : 'Auto spento';
   } else if (AUTO.found) {
-    t = 'Copia da recuperare';
+    t = 'Salvataggio fermo';
     k = 'warn';
   } else if (AUTO.err) {
     t = 'Auto non riuscito';
@@ -2374,15 +2375,27 @@ function autoBadge() {
   b.className = 'autos' + (k ? ' ' + k : '');
   b.hidden = !t;
   b.title = AUTO.found
-    ? "All'avvio è stata trovata una copia automatica: aprila da «Progetto»."
+    ? (AUTO.min ? 'Il salvataggio automatico è fermo: ' : 'Il salvataggio automatico è spento: ') +
+      "c'è una copia da recuperare. Clic per ripristinarla o scartarla."
     : AUTO.err
       ? 'Ultimo errore: ' + AUTO.err
       : 'Copia di recupero in questo browser' + (AUTO.at ? ', ultima alle ' + hhmm(AUTO.at) : '');
 }
 async function autoSave() {
-  if (!IDB_OK || !AUTO.min || AUTO.busy || AUTO.found) return false;
+  /* finché PROJ.sig è vuoto l'app si sta aprendo: salvare adesso lascerebbe una copia di un progetto vuoto */
+  if (!IDB_OK || !AUTO.min || AUTO.busy || PROJ.sig == null) return false;
   if (recording || playing || (typeof BS !== 'undefined' && BS.on)) return false;
   AUTO.last = Date.now();
+  if (AUTO.found) {
+    if (!AUTO.detto && projDirty()) {
+      AUTO.detto = true;
+      status(
+        'Queste modifiche non hanno una copia automatica: il salvataggio è fermo. Apri «Progetto» e scegli «Ripristina» o «Scarta», oppure salva a mano.',
+        'warn',
+      );
+    }
+    return false;
+  }
   const sig = projSig();
   if (sig === PROJ.sig || sig === AUTO.sig) return false;
   AUTO.busy = true;
@@ -2523,12 +2536,20 @@ function autoSection() {
       });
     };
     box.append(info, r, x);
+    if (AUTO.min)
+      S.append(
+        el(
+          'p',
+          'note warn',
+          'Il salvataggio automatico è fermo: quello che fai adesso non ha una copia. Riparte appena scegli «Ripristina» o «Scarta».',
+        ),
+      );
     S.append(
       box,
       el(
         'p',
         'note',
-        "Trovata all'avvio: era il lavoro aperto l'ultima volta, non salvato a mano. Il salvataggio automatico riparte quando la ripristini o la scarti.",
+        "Trovata all'avvio: era il lavoro aperto l'ultima volta, non salvato a mano. «Ripristina» lo apre al posto del progetto attuale, «Scarta» lo elimina.",
       ),
     );
   }
@@ -2556,7 +2577,7 @@ function autoSection() {
       'note',
       !AUTO.min
         ? 'Spento: salvi solo tu, a mano o su file.'
-        : 'Ogni ' +
+        : (AUTO.found ? 'Quando riparte, ogni ' : 'Ogni ') +
             (AUTO.min === 1 ? 'minuto' : AUTO.min + ' minuti') +
             ' tiene una copia di recupero in questo browser, solo se ci sono modifiche e mai mentre registri o suoni. Non sostituisce i tuoi salvataggi: quando salvi a mano la copia viene tolta.' +
             (AUTO.at ? ' Ultima copia: ' + hhmm(AUTO.at) + '.' : ''),
@@ -2582,11 +2603,11 @@ idb().then(
     if (m) {
       AUTO.found = m;
       status(
-        "C'è una copia automatica di «" +
+        (AUTO.min ? "Salvataggio automatico fermo: c'è una copia di «" : "C'è una copia automatica di «") +
           m.name +
           '» del ' +
           new Date(m.saved).toLocaleString('it-IT', { dateStyle: 'short', timeStyle: 'short' }) +
-          ': aprila da «Progetto» per ripristinarla o scartarla.',
+          '. Apri «Progetto» e scegli «Ripristina» o «Scarta».',
         'warn',
       );
       setTimeout(() => {
@@ -2663,7 +2684,7 @@ function openProj() {
         el(
           'p',
           'note',
-          '«Vuoto» parte con un canale Voce armato; «Voce + beat» aggiunge le tracce di AI Beat; «Esempio» ricarica il brano dimostrativo.',
+          '«Vuoto» parte con «Canale 1» pronto per registrare; «Voce + beat» aggiunge le tracce di AI Beat; «Esempio» ricarica il brano dimostrativo.',
         ),
       );
       const Fs = el('div', 'sec'),
@@ -2829,7 +2850,8 @@ $('#monVol').oninput = e => setMonVol(e.target.value);
 $('#monVol').ondblclick = () => setMonVol(1);
 setMonVol(monVol);
 $('#inDev').onchange = () => stream && openInput();
-$('#inCh').onchange = () => ctx && wireInput();
+if (['L', 'R', 'st'].includes(lsGet('prt-inch', ''))) $('#inCh').value = lsGet('prt-inch', '');
+$('#inCh').onchange = e => setInCh(e.target.value);
 $('#outDev').onchange = () => (ctx ? setOut() : 0);
 $('#outCh').onchange = e => setOutCh(e.target.value);
 $('#impB').onclick = () => $('#imp').click();

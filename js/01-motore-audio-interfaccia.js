@@ -156,6 +156,31 @@ function stereoAn(ac, node) {
     return a;
   });
 }
+/* tetto dell'uscita: il limitatore lascia passare i primi istanti di un colpo, anche sopra 0 dB.
+   Sotto −0,5 dB il suono resta com'è; sopra si arrotonda e non supera −0,1 dB, qualunque sia l'ingresso.
+   I misuratori dello Stereo Out leggono dopo il tetto: mostrano quello che esce davvero */
+const TETTO = (() => {
+  const n = 16385,
+    m = (n - 1) / 2,
+    a = 10 ** (-0.5 / 20),
+    b = 10 ** (-0.1 / 20) - a,
+    c = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const x = ((i - m) / m) * 4,
+      v = Math.abs(x);
+    c[i] = v <= a ? x : Math.sign(x) * (a + b * Math.tanh((v - a) / b));
+  }
+  return c;
+})();
+function tetto(ac, node) {
+  const i = ac.createGain(),
+    w = ac.createWaveShaper();
+  i.gain.value = 0.25;
+  w.curve = TETTO;
+  node.connect(i);
+  i.connect(w);
+  return w;
+}
 function buildEngine(ac, live) {
   const g = () => ac.createGain(),
     bq = (t, f) => {
@@ -173,7 +198,8 @@ function buildEngine(ac, live) {
   e.lim.attack.value = 0.002;
   e.lim.release.value = 0.12;
   e.master.connect(e.lim);
-  e.lim.connect(live && ac === ctx && outBus ? outBus : ac.destination);
+  e.out = tetto(ac, e.lim);
+  e.out.connect(live && ac === ctx && outBus ? outBus : ac.destination);
   e.rIn = g();
   e.rPre = ac.createDelay(1);
   e.rLo = bq('highpass', 120);
@@ -210,7 +236,7 @@ function buildEngine(ac, live) {
   e.lg.connect(e.dR.delayTime);
   e.lfo.start();
   if (live) {
-    e.an = stereoAn(ac, e.lim);
+    e.an = stereoAn(ac, e.out);
     e.rAn = stereoAn(ac, e.rOut);
     e.dAn = stereoAn(ac, e.dOut);
   }
@@ -637,14 +663,13 @@ function checkSignal() {
       return;
     }
     done();
-    const ch = $('#inCh').value,
+    const ch = inMono() ? 'L' : $('#inCh').value,
       th = 0.003,
       cur = ch === 'R' ? pk[1] : ch === 'L' ? pk[0] : Math.max(pk[0], pk[1]),
       oth = ch === 'R' ? pk[0] : pk[1];
     if (cur >= th) return;
     if (ch !== 'st' && oth >= th) {
-      $('#inCh').value = ch === 'R' ? 'L' : 'R';
-      wireInput();
+      setInCh(ch === 'R' ? 'L' : 'R');
       status(
         'Nessun segnale su ' +
           (ch === 'R' ? 'In 2' : 'In 1') +
@@ -747,6 +772,16 @@ function inputLost() {
   status('Ingresso audio scollegato: ricollegalo e premi «Collega ingresso».', 'err');
   listDevices().catch(() => {});
 }
+/* un microfono a un solo canale sta sempre sul primo, qualunque sia la scelta ricordata */
+const inMono = () => stream?.getAudioTracks()[0]?.getSettings?.().channelCount === 1;
+/* canale d'ingresso: si ricorda, così un microfono su In 2 non torna a In 1 a ogni apertura */
+function setInCh(v) {
+  $('#inCh').value = v;
+  try {
+    localStorage.setItem('prt-inch', v);
+  } catch (_) {}
+  wireInput();
+}
 function wireInput() {
   if (!inSrc) return;
   try {
@@ -757,7 +792,7 @@ function wireInput() {
       monG.disconnect();
     } catch (_) {}
   monG = ctx.createGain();
-  const ch = $('#inCh').value;
+  const ch = inMono() ? 'L' : $('#inCh').value;
   if (ch === 'st') inSrc.connect(monG);
   else {
     const sp = ctx.createChannelSplitter(2);
@@ -1165,8 +1200,7 @@ function pickCh(b) {
       cur = ch === 'R' ? 1 : 0;
     if (pk[cur] < 0.003 && pk[1 - cur] >= 0.003) {
       ch = cur ? 'L' : 'R';
-      $('#inCh').value = ch;
-      if (inSrc) wireInput();
+      setInCh(ch);
       setTimeout(
         () =>
           status(

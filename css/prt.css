@@ -2632,8 +2632,12 @@ body {
   outline: 1px solid #4d7fd1;
   outline-offset: 2px;
 }
-.autos.warn {
+.autos.warn,
+.ai .note.warn {
   color: #ffb020;
+}
+.ai .note.warn {
+  margin-bottom: 8px;
 }
 .autos.err {
   color: #4d7fd1;
