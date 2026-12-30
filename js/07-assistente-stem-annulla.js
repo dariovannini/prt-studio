@@ -154,6 +154,9 @@ function repeatBars(from, to, times) {
     n = clamp(Math.round(times || 1), 1, 8),
     D = L * n,
     e = 1e-6;
+  /* oltre DAY, alla riapertura del file le regioni finirebbero tutte ammucchiate sull'ultimo secondo */
+  if (tracks.reduce((m, t) => t.regions.reduce((x, r) => Math.max(x, r.start + rl(r)), m), z) + D > DAY)
+    throw new Error('battute da ripetere troppo lontane: il progetto diventerebbe troppo lungo');
   let cp = 0,
     cut = 0;
   tracks.forEach(t => {
@@ -234,10 +237,15 @@ function chatNum(v, nome) {
   if (Number.isNaN(x)) throw new Error(nome + ' non valido: «' + String(v).slice(0, 20) + '»');
   return x;
 }
+/* la battuta deve stare nella durata massima che un progetto salvato può avere */
 const chatBar = v => {
   const x = +v;
-  if (!(x >= 1 && x <= 100000)) throw new Error('battuta non valida: «' + String(v).slice(0, 20) + '»');
+  if (!(x >= 1 && (x - 1) * beat() * 4 <= DAY)) throw new Error('battuta non valida: «' + String(v).slice(0, 20) + '»');
   return x;
+};
+/* queste azioni non si fanno durante una ripresa: la risposta deve dirlo, non «fatto» */
+const chatRec = () => {
+  if (recBusy()) throw new Error('ferma prima la registrazione');
 };
 async function chatOp(a) {
   const op = String(a.op || '').toLowerCase(),
@@ -334,6 +342,7 @@ async function chatOp(a) {
     }
     case 'duplicate_track': {
       const i = trkOf(a.track);
+      chatRec();
       dupTrack(i);
       return 'traccia «' + tracks[i].name + '» duplicata';
     }
@@ -341,6 +350,7 @@ async function chatOp(a) {
       const i = trkOf(a.track),
         n = tracks[i].name;
       if (tracks.length <= 1) throw new Error('il progetto deve avere almeno una traccia');
+      chatRec();
       delTrack(i);
       return 'traccia «' + n + '» eliminata';
     }
@@ -383,6 +393,7 @@ async function chatOp(a) {
     case 'bpm': {
       const v = Math.round(+a.value);
       if (!(v >= 40 && v <= 240)) throw new Error('BPM fuori intervallo (40–240)');
+      chatRec();
       setBpm(v, true);
       return 'tempo a ' + v + ' BPM';
     }
@@ -461,13 +472,13 @@ async function chatOp(a) {
     }
     case 'repeat': {
       if (chatNo(a.from_bar) || chatNo(a.to_bar)) throw new Error('indica da quale a quale battuta');
-      return repeatBars(+a.from_bar, +a.to_bar, +a.times || 1);
+      return repeatBars(chatBar(Math.max(1, +a.from_bar)), chatBar(a.to_bar), +a.times || 1);
     }
     case 'loop': {
       if (chatNo(a.from_bar) || chatNo(a.to_bar)) throw new Error('battute del loop non valide');
-      const x = Math.max(0, (+a.from_bar - 1) * b4),
-        y = Math.max(x + beat(), (+a.to_bar - 1) * b4);
-      if (!isFinite(x) || !isFinite(y)) throw new Error('battute del loop non valide');
+      if (!isFinite(+a.from_bar) || !isFinite(+a.to_bar)) throw new Error('battute del loop non valide');
+      const x = (chatBar(Math.max(1, +a.from_bar)) - 1) * b4,
+        y = Math.max(x + beat(), (chatBar(Math.max(1, +a.to_bar)) - 1) * b4);
       C.a = x;
       C.b = y;
       C.on = true;
@@ -2014,5 +2025,13 @@ function histBtns() {
   }, 1500);
   $('#undoB').onclick = undo;
   $('#redoB').onclick = redo;
-  setTimeout(histReset, 0);
+  /* la fotografia iniziale usa ridAll, che sta in 08: si aspetta che tutti i file siano arrivati.
+     Se intanto la cronologia è già partita (progetto aperto, prima modifica) non va azzerata */
+  addEventListener(
+    'DOMContentLoaded',
+    () => {
+      if (!HIST.cur) histReset();
+    },
+    { once: true },
+  );
 }

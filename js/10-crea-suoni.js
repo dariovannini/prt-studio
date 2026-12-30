@@ -145,29 +145,30 @@ function lvOnda(w, d) {
 }
 function lvFix(p) {
   const D = lvDef(),
-    lim = (o, L, d) => {
+    lim = (o, L, d, resta = []) => {
       const r = isObj(o) ? o : {};
+      Object.keys(r).forEach(k => Object.hasOwn(L, k) || resta.includes(k) || delete r[k]);
       Object.keys(L).forEach(k => (r[k] = numIn(r[k], L[k], d[k])));
       return r;
     };
   Object.keys(LVLIM.top).forEach(k => (p[k] = numIn(p[k], LVLIM.top[k], D[k])));
   p.o = [0, 1].map(i => {
-    const o = lim(p.o?.[i], LVLIM.o, D.o[i]);
+    const o = lim(p.o?.[i], LVLIM.o, D.o[i], ['a', 'b']);
     o.uni = Math.round(o.uni);
     o.a = lvOnda(o.a, D.o[i].a.k);
     o.b = lvOnda(o.b, D.o[i].b.k);
     return o;
   });
-  p.smp = lim(p.smp, LVLIM.smp, D.smp);
+  p.smp = lim(p.smp, LVLIM.smp, D.smp, ['modo']);
   if (!['colpo', 'ciclo', 'nuvola'].includes(p.smp.modo)) p.smp.modo = 'nuvola';
   if (!(p._smp instanceof AudioBuffer)) p._smp = null;
   p.smpN = typeof p.smpN === 'string' ? p.smpN.slice(0, 60) : '';
-  p.flt = lim(p.flt, LVLIM.flt, D.flt);
+  p.flt = lim(p.flt, LVLIM.flt, D.flt, ['type']);
   if (!LV_FLT.some(x => x[0] === p.flt.type)) p.flt.type = 'lp24';
   p.e1 = lim(p.e1, LVLIM.e, D.e1);
   p.e2 = lim(p.e2, LVLIM.e, D.e2);
   p.l = [0, 1].map(i => {
-    const l = lim(p.l?.[i], LVLIM.l, D.l[i]),
+    const l = lim(p.l?.[i], LVLIM.l, D.l[i], ['sh', 'd']),
       d = lvPunti(l.d, 128);
     if (d) l.d = d;
     else delete l.d;
@@ -336,7 +337,7 @@ function lvCloud(buf, S) {
   if (C.has(key)) return C.get(key);
   const sr = buf.sampleRate,
     N = sr * 4,
-    g = Math.max(64, Math.min(Math.round(S.gr * sr), buf.length)),
+    g = Math.min(buf.length, Math.max(64, Math.round(S.gr * sr))),
     K = Math.ceil((N / g) * 5),
     o = new AudioBuffer({ numberOfChannels: 2, length: N, sampleRate: sr }),
     w = Float32Array.from({ length: g }, (_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / g));

@@ -161,6 +161,7 @@ function bsUI() {
 async function beatStart() {
   if (!BEAT.lanes) return;
   await ensure();
+  if (recNo('ascoltare il beat')) return;
   if (playing) stop();
   ensureBeatTracks();
   syncBeatSound();
@@ -257,6 +258,7 @@ async function beatGenerate(btn, kind, { piu = null, chiedi = true } = {}) {
   BEAT.busy = true;
   if (btn) btn.disabled = true;
   OA.scelte.beat = null;
+  const gen0 = projGen;
   try {
     if (kind === 'var' && BEAT.lanes) {
       beatVariation();
@@ -325,9 +327,17 @@ async function beatGenerate(btn, kind, { piu = null, chiedi = true } = {}) {
                 : undefined,
             }),
           );
+          if (gen0 !== projGen) {
+            status('Beat non generato: nel frattempo hai aperto un altro progetto.', 'err');
+            return;
+          }
           applyBeatJSON(j);
           BEAT.src = aiLabel() + (useRef ? ' · reference «' + REF.name + '»' : '');
         } catch (e) {
+          if (gen0 !== projGen) {
+            status('Beat non generato: nel frattempo hai aperto un altro progetto.', 'err');
+            return;
+          }
           genLocal(BEAT, o);
           BEAT.src = 'Motore locale (' + aiLabel() + ' non disponibile: ' + llmErr(e) + ')';
         }
@@ -932,7 +942,7 @@ function beatCell(k, s) {
           ? (() => {
               const sc = SCALES[BEAT.scale] || SCALES.minore;
               let n = v.n + 1;
-              while (!sc.includes((((n - BEAT.key) % 12) + 12) % 12)) n++;
+              while (n < v.n + 13 && !sc.includes((((n - BEAT.key) % 12) + 12) % 12)) n++;
               return n;
             })()
           : 0;
@@ -995,6 +1005,9 @@ function beatBody() {
         });
         B.lanes.mel.forEach(c => {
           if (c) c.ns = c.ns.map(n => n + d);
+        });
+        B.lanes.lead?.forEach(c => {
+          if (c) c.n += d;
         });
         BS.dirty = true;
         wins.aibeat?.rebuild();
@@ -1351,8 +1364,12 @@ function beatBody() {
   reg(ml, () => (ml.textContent = 'IA: ' + aiLabel()));
 }
 
+/* sempre #rrggbb, perché mix() legge sei cifre: #rgb si allarga, la trasparenza si toglie */
 function safeCol(c) {
-  return /^#[0-9a-f]{3,8}$/i.test(String(c || '')) ? c : '#8d8d92';
+  const h = /^#([0-9a-f]+)$/i.exec(String(c || ''))?.[1] || '';
+  if (h.length === 6 || h.length === 8) return '#' + h.slice(0, 6);
+  if (h.length === 3 || h.length === 4) return '#' + [...h.slice(0, 3)].map(x => x + x).join('');
+  return '#8d8d92';
 }
 const iconPath = (t, i) =>
   t.icon && ICONS.some(x => x[0] === t.icon)
@@ -1440,6 +1457,7 @@ function rebuildEngine() {
   E.tr.forEach(n => {
     try {
       n.inst?.all?.();
+      n.inst?.kill?.();
     } catch (_) {}
   });
   E = buildEngine(ctx, true);
@@ -1469,7 +1487,7 @@ const chRefresh = () => {
 };
 function moveTrack(i, d) {
   const j = i + d;
-  if (j < 0 || j >= tracks.length) return;
+  if (j < 0 || j >= tracks.length || recNo('spostare un canale')) return;
   [tracks[i], tracks[j]] = [tracks[j], tracks[i]];
   closePlugWins();
   rebuildEngine();
@@ -1478,6 +1496,7 @@ function moveTrack(i, d) {
   status('«' + tracks[j].name + '» spostato in posizione ' + (j + 1) + '.', 'ok');
 }
 function dupTrack(i) {
+  if (recNo('duplicare un canale')) return;
   const c = deepCopy(tracks[i]);
   c.name = tracks[i].name + ' copia';
   c.arm = false;
@@ -1496,6 +1515,7 @@ function delTrack(i) {
     status('Il progetto deve avere almeno un canale.', 'err');
     return;
   }
+  if (recNo('eliminare un canale')) return;
   const n = tracks[i].name;
   tracks.splice(i, 1);
   closePlugWins();
@@ -1897,7 +1917,9 @@ async function newProject(kind) {
   );
 }
 /* nomi come «constructor» in un file rovinato non devono sembrare plugin o strumenti */
-[FX, INST, IN_ENGINE, GEN, SCALES, SMP, SMPM, SDL].forEach(o => Object.setPrototypeOf(o, null));
+[FX, INST, IN_ENGINE, GEN, SCALES, SMP, SMPM, SDL, KTRIM, KCH, FRASI, VOW, WTF].forEach(o =>
+  Object.setPrototypeOf(o, null),
+);
 /* se il progetto nuovo non si apre, torna quello che era aperto */
 async function loadProject(state, getBuf) {
   if (recBusy()) throw new Error('ferma prima la registrazione');
@@ -1905,13 +1927,19 @@ async function loadProject(state, getBuf) {
   if (!st || !Array.isArray(st.tracks) || (st.tracks.length && !st.tracks.some(isObj)))
     throw new Error('file di progetto non valido');
   const old = snapState(),
-    info = { ...PROJ };
+    info = { ...PROJ },
+    hist = { u: [...HIST.u], r: [...HIST.r], cur: HIST.cur, sig: HIST.sig },
+    pari = hist.sig === histSer();
   try {
     await applyState(st);
     projChange();
   } catch (e) {
     await applyState(reviveState(old.state, i => old.bufs[i]));
     Object.assign(PROJ, info);
+    /* anche Annulla e Ripeti tornano com'erano */
+    Object.assign(HIST, hist);
+    if (pari) HIST.sig = histSer();
+    histBtns();
     projTitle();
     throw e;
   }
@@ -1955,9 +1983,63 @@ const FREQ = [10, 20000],
       glide: [0, 2],
     },
   };
+/* limiti dei parametri degli strumenti nel file (larghi: un progetto sano resta uguale) */
+const PLIM_INST = Object.assign(Object.create(null), {
+  arrembaggio: {
+    vol: [0, 2],
+    kdrive: [0, 1],
+    kdec: [0.01, 5],
+    hdec: [0.1, 5],
+    dec: [0.01, 10],
+    glide: [0, 2],
+    bdrive: [0, 1],
+    punch: [0, 48],
+    cut: [20, 20000],
+    rel: [0, 10],
+  },
+  campionatore: { vol: [0, 2], rel: [0, 10], tune: [-48, 48] },
+});
 const isObj = x => !!x && typeof x === 'object' && !Array.isArray(x),
   isNum = v => typeof v === 'number' && isFinite(v),
   numIn = (v, [a, b], d) => (isNum(v) ? clamp(v, a, b) : d);
+/* gli altri strumenti hanno parametri annidati: stesso tipo del predefinito e limiti più larghi dei
+   comandi. Unisono e passo dell'arpeggio senza limiti bloccavano la pagina alla prima nota.
+   Leviathan ha già lvFix. */
+const LIM_VOCI = Object.create(null);
+[
+  [[0, 1], 'on pos pos2 pw spr s sus st en ls le gate amt sens sw'],
+  [[0, 2], 'vol lvl sub noise fm cho drive drift click breath vib kt'],
+  [[0, 30], 'a d r att dec rel pdec glide mov'],
+  [[-48, 48], 'semi tune punch slope'],
+  [FREQ, 'cut'],
+  [[0, 20000], 'tone'],
+  [[0, 127], 'root key'],
+  [[1, 16], 'uni'],
+  [[-6, 6], 'oct'],
+  [[-200, 200], 'fine det'],
+  [[-8, 8], 'env'],
+  [[0.01, 40], 'res'],
+  [[0.05, 60], 'rate'],
+  [[0.2, 4], 'form'],
+  [[-1, 1], 'pan'],
+  [[0, 15], 'sel'],
+  [[1, 64], 'bars'],
+].forEach(([l, ks]) => ks.split(' ').forEach(k => (LIM_VOCI[k] = l)));
+function fixVoci(v, d, k) {
+  if (Array.isArray(d)) {
+    if (!Array.isArray(v)) return d;
+    return d.length && typeof d[0] === 'object' ? d.map((x, i) => fixVoci(v[i], x)) : v.filter(isNum);
+  }
+  if (isObj(d)) {
+    if (!isObj(v)) return d;
+    const o = { ...v };
+    Object.keys(d).forEach(a => (o[a] = fixVoci(o[a], d[a], a)));
+    if ('wt' in o && !WTF[o.wt]) o.wt = d.wt || 'base';
+    return o;
+  }
+  if (typeof d === 'number') return typeof v === 'boolean' ? v : numIn(v, LIM_VOCI[k] || [-1e4, 1e4], d);
+  return typeof v === typeof d ? v : d;
+}
 /* i valori del file sopra quelli predefiniti: numeri nei limiti, il resto solo se del tipo giusto */
 function fixPart(v, def, lim) {
   const o = { ...def, ...(isObj(v) ? v : {}) };
@@ -1967,7 +2049,17 @@ function fixPart(v, def, lim) {
   });
   return o;
 }
-const fixFx = a => (Array.isArray(a) ? a : []).filter(p => isObj(p) && typeof p.k === 'string' && FX[p.k]);
+const fixFx = a => {
+  const ids = new Set();
+  return (Array.isArray(a) ? a : [])
+    .filter(p => isObj(p) && typeof p.k === 'string' && FX[p.k])
+    .map(p => {
+      if (typeof p.id !== 'string' || ids.has(p.id)) p.id = nid();
+      ids.add(p.id);
+      if (typeof p.on !== 'boolean') p.on = !!p.on && p.on !== 'false';
+      return p;
+    });
+};
 function fixRegion(r) {
   if (!isObj(r)) return null;
   const midi = Array.isArray(r.notes);
@@ -1975,15 +2067,22 @@ function fixRegion(r) {
   r.start = numIn(r.start, [0, DAY], 0);
   if (typeof r.name !== 'string') r.name = 'Regione';
   if (midi) {
-    r.notes = r.notes
-      .filter(x => isObj(x) && isNum(x.t) && isNum(x.n))
-      .map(x => ({
-        ...x,
-        t: clamp(x.t, -DAY, DAY),
-        n: clamp(x.n, 0, 127),
-        d: numIn(x.d, [0.001, DAY], 0.1),
-        v: numIn(x.v, [0, 1], 0.85),
-      }));
+    const fixN = a =>
+      a
+        .filter(x => isObj(x) && isNum(x.t) && isNum(x.n))
+        .map(x => ({
+          ...x,
+          t: clamp(x.t, -DAY, DAY),
+          n: clamp(x.n, 0, 127),
+          d: numIn(x.d, [0.001, DAY], 0.1),
+          v: numIn(x.v, [0, 1], 0.85),
+        }));
+    r.notes = fixN(r.notes);
+    if (Array.isArray(r.co)) r.co = fixN(r.co);
+    else {
+      delete r.co;
+      delete r.cs;
+    }
     r.len = numIn(r.len, [0.001, DAY], r.notes.reduce((m, x) => Math.max(m, x.t + x.d), 1));
     delete r.cut;
     regBase(r);
@@ -1997,6 +2096,11 @@ function fixRegion(r) {
     !(isNum(r.cut.a) && isNum(r.cut.b) && r.cut.a > -0.01 && r.cut.b > r.cut.a && r.cut.b < r.buf.duration + 0.05)
   )
     delete r.cut;
+  if (r.cut) {
+    r.cut.a = Math.max(0, r.cut.a);
+    if (!(r.cut.b > r.cut.a)) delete r.cut;
+  }
+  cutApply(r);
   return r;
 }
 function fixTrack(t) {
@@ -2012,13 +2116,17 @@ function fixTrack(t) {
   n.regions = (Array.isArray(n.regions) ? n.regions : []).map(fixRegion).filter(Boolean);
   n.fx = fixFx(n.fx);
   if (!isObj(n.inst) || typeof n.inst.k !== 'string' || !INST[n.inst.k]) n.inst = null;
+  if (n.inst && PLIM_INST[n.inst.k]) n.inst = fixPart(n.inst, INST[n.inst.k].def(), PLIM_INST[n.inst.k]);
+  else if (n.inst && n.inst.k !== 'leviatano') n.inst = fixVoci(n.inst, INST[n.inst.k].def());
+  if (n.inst?.k === 'arrembaggio')
+    ['kit', 'kick'].forEach(k => typeof n.inst[k] !== 'string' && delete n.inst[k]);
   autoSanitize(n);
   return n;
 }
 /* griglie di AI Beat: 16 o 32 passi, tutte le corsie lunghe uguali */
 function fixLanes(L, N) {
   const o = blankLanes(N),
-    note = c => (isObj(c) && isNum(c.n) ? { ...c, n: clamp(c.n, 0, 127), l: numIn(c.l, [0.25, 32], 1) } : null),
+    note = c => (isObj(c) && isNum(c.n) ? { ...c, n: Math.round(clamp(c.n, 0, 127)), l: numIn(c.l, [0.25, 32], 1) } : null),
     chord = c => {
       const ns = Array.isArray(c?.ns) ? c.ns.filter(isNum).slice(0, 12) : [];
       return ns.length ? { ...c, ns: ns.map(x => clamp(x, 0, 127)), l: numIn(c.l, [0.25, 32], 1) } : null;
@@ -2044,9 +2152,10 @@ function fixBeat(v) {
   if (!GEN[o.genre]) o.genre = d.genre;
   if (!SCALES[o.scale]) o.scale = d.scale;
   o.key = Math.round(o.key);
+  o.percN = Math.round(o.percN);
   if (o.steps !== 16 && o.steps !== 32) o.steps = n === 16 ? 16 : 32;
   o.lanes = isObj(o.lanes) ? fixLanes(o.lanes, o.steps) : null;
-  o.prog = Array.isArray(o.prog) && o.prog.length && o.prog.length <= 64 && o.prog.every(isNum) ? o.prog : null;
+  o.prog = Array.isArray(o.prog) && o.prog.length && o.prog.length <= 64 && o.prog.every(x => Number.isInteger(x) && Math.abs(x) <= 64) ? o.prog : null;
   ['mute', 'solo'].forEach(k => {
     if (!isObj(o[k])) o[k] = {};
   });
@@ -2091,7 +2200,7 @@ async function applyState(st) {
   {
     const a = numIn(st.C?.a, [0, DAY], 0),
       b = numIn(st.C?.b, [0, DAY], 0);
-    Object.assign(C, { on: st.C?.on === true && b > a, a: Math.min(a, b), b: Math.max(a, b) });
+    Object.assign(C, { on: st.C?.on === true && b - a >= CYC_MIN, a: Math.min(a, b), b: Math.max(a, b) });
   }
   if (isObj(st.BEAT)) Object.assign(BEAT, fixBeat(st.BEAT));
   CHT.list = (Array.isArray(st.CH) ? st.CH : [])
@@ -2161,18 +2270,19 @@ function unpackBuf(b) {
     /* la durata dichiarata non può superare l'audio presente nel file */
     has = Math.max(
       ...chs.map(x =>
-        x == null ? 0 : typeof x === 'string' ? Math.ceil((x.length * 0.75) / (b.encoding ? 2 : 4)) : x.length || 0,
+        x == null ? 0 : typeof x === 'string' ? Math.ceil((x.length * 0.75) / (b.encoding ? 2 : 4)) : Array.isArray(x) || ArrayBuffer.isView(x) ? x.length : 0,
       ),
     ),
-    len = Math.max(1, Math.min(+(b.length ?? b.len) || 1, has || sr * 60)),
+    len = Math.max(1, Math.min(+(b.length ?? b.len) || 1, has || 1)),
     ab = ctx.createBuffer(chs.length, len, sr);
   chs.forEach((x, c) => {
-    if (x == null) return;
+    if (x == null || !(typeof x === 'string' || Array.isArray(x) || ArrayBuffer.isView(x))) return;
     let f;
     if (b.encoding === 'pcm16_b64') {
       const u = unb64(x);
       f = decPCM16(new Int16Array(u.buffer, 0, u.length >> 1), len);
-    } else if (b.encoding === 'pcm16') f = decPCM16(x, len);
+    } else if (b.encoding === 'pcm16')
+      f = decPCM16(ArrayBuffer.isView(x) ? x : Int16Array.from(x.slice(0, len), Number), len);
     else if (b.encoding)
       throw new Error('codifica audio sconosciuta «' + String(b.encoding).slice(0, 20) + '»');
     else if (typeof x === 'string') {
@@ -2180,6 +2290,10 @@ function unpackBuf(b) {
       f = new Float32Array(u.buffer, 0, Math.min(len, u.length >> 2));
     } else f = x instanceof Float32Array ? x : new Float32Array(x);
     ab.copyToChannel(f.length > len ? f.subarray(0, len) : f, c);
+    if (!b.encoding) {
+      const d = ab.getChannelData(c);
+      for (let i = 0; i < d.length; i++) if (!Number.isFinite(d[i])) d[i] = 0;
+    }
   });
   return ab;
 }
@@ -2866,17 +2980,27 @@ $('#expM').onclick = () => exportMix('mp3');
 let bpmWas = +$('#bpm').value || 96;
 function tempoFollow(k) {
   const was = playing,
-    p = now() * k;
+    p = now() * k,
+    seenCo = new Set();
   if (was) stop();
   tracks.forEach(t => {
     t.regions.forEach(r => {
       r.start *= k;
       if (!r.notes) return;
+      const coOk = r.co && r.cs === nsig(r.notes);
       r.len *= k;
       r.notes.forEach(x => {
         x.t *= k;
         x.d *= k;
       });
+      if (r.co && !seenCo.has(r.co)) {
+        seenCo.add(r.co);
+        r.co.forEach(x => {
+          x.t *= k;
+          x.d *= k;
+        });
+      }
+      if (coOk) r.cs = nsig(r.notes);
     });
     Object.values(t.auto || {}).forEach(P => Array.isArray(P) && P.forEach(x => (x.t *= k)));
   });
@@ -3379,6 +3503,7 @@ function autoIdle() {
   if (E) tracks.forEach((_, i) => autoFix(E, i));
 }
 function autoSanitize(n) {
+  if (n.av && !aOk(n, n.av)) n.av = 'vol';
   if (!n.auto || typeof n.auto !== 'object') {
     delete n.auto;
     return;
@@ -3394,7 +3519,6 @@ function autoSanitize(n) {
       .sort((a, b) => a.t - b.t);
     if (!n.auto[k].length) delete n.auto[k];
   });
-  if (n.av && !aOk(n, n.av)) n.av = 'vol';
 }
 /* tolta: è sparita una curva intera, quindi il comando torna al valore della manopola */
 function autoChanged(ti, tolta) {
@@ -3556,7 +3680,7 @@ function autoWrite(ti, k, pts, replace = true) {
     );
   const P = pts
     .map(p => (Array.isArray(p) ? p : [p.bar, p.value]))
-    .filter(p => isFinite(+p[0]))
+    .filter(p => isFinite(+p[0]) && (+p[0] - 1) * b4 <= DAY)
     .map(([bar, v]) => ({ t: Math.max(0, (+bar - 1) * b4), n: aN(k, autoUnits(k, v)) }))
     .sort((a, b) => a.t - b.t);
   if (!P.length) throw new Error('nessun punto valido');
@@ -3851,7 +3975,7 @@ function chordsWrite(str, from = 1, each = 4, to) {
   const P = Array.isArray(str) ? str : parseChords(str);
   if (!P.length) throw new Error('nessun accordo riconosciuto (esempi: Lam Fa Do Sol, Am F C G7)');
   each = clamp(+each || 4, 0.5, 64);
-  const a = Math.max(0, (Math.round(+from || 1) - 1) * 4),
+  const a = (chatBar(Math.max(1, Math.round(+from || 1))) - 1) * 4,
     z = +to > 0 ? Math.max(a + each, Math.round(Math.min(+to, 2000)) * 4) : a + P.length * each;
   CHT.list = CHT.list.filter(c => c.b < a - 1e-6 || c.b >= z - 1e-6);
   let k = 0;

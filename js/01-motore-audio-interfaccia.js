@@ -31,6 +31,7 @@ let pps = 40,
   nextBeat = 0,
   timer = null;
 let stream = null,
+  inGen = 0,
   inSrc = null,
   inAn = null,
   monG = null,
@@ -557,6 +558,7 @@ async function openInput() {
         latency: { ideal: 0 },
       },
     });
+  const my = ++inGen;
   closeInput(true);
   let st;
   try {
@@ -572,6 +574,10 @@ async function openInput() {
   } catch (err) {
     status(MIC_ERR[err.name] || 'Ingresso non disponibile (' + (err.name || 'errore') + ').', 'err');
     $('#mic').textContent = 'Collega ingresso';
+    return false;
+  }
+  if (my !== inGen) {
+    st.getTracks().forEach(t => t.stop());
     return false;
   }
   stream = st;
@@ -1086,11 +1092,20 @@ async function setOut() {
   } else if (id)
     status("Il browser non permette di scegliere l'uscita: usa le impostazioni audio del Mac.", 'err');
 }
+/* un tasto o un clic sbagliato non deve fermare la ripresa in corso */
+function recNo(cosa) {
+  if (!recording) return false;
+  status('Ferma la registrazione prima di ' + cosa + '.', 'err');
+  return true;
+}
+/* dal tasto alla partenza passa un attimo: una seconda pressione non deve avviare un'altra ripresa */
+let recWait = false;
 async function record() {
   if (recording) {
     stop();
     return;
   }
+  if (recWait) return;
   {
     let ai = tracks.findIndex(t => t.arm);
     if (ai < 0 && tracks[sel].inst) ai = sel;
@@ -1100,7 +1115,12 @@ async function record() {
         tracks[ai].arm = true;
         renderAll();
       }
-      await ensure();
+      recWait = true;
+      try {
+        await ensure();
+      } finally {
+        recWait = false;
+      }
       if (playing) stop();
       midiRec = { t: tracks[ai], notes: [], open: {} };
       recT = tracks[ai];
@@ -1113,6 +1133,8 @@ async function record() {
     }
   }
   if (!stream && !(await openInput())) return;
+  /* mentre si apriva l'ingresso può essere già partita */
+  if (recording || recWait) return;
   let ti = tracks.findIndex(t => t.arm);
   if (ti < 0) {
     ti = sel;
@@ -1123,7 +1145,13 @@ async function record() {
   if (playing) stop();
   recT = tracks[ti];
   recFrom = pos;
-  const node = await pcmNode();
+  recWait = true;
+  let node;
+  try {
+    node = await pcmNode();
+  } finally {
+    recWait = false;
+  }
   if (!node) {
     const mt =
       ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm'].find(m =>
@@ -1303,6 +1331,7 @@ function splitRegion(r, t) {
   return true;
 }
 function regSplit() {
+  if (recNo('tagliare')) return;
   const t = now(),
     T = tracks[sel];
   let list = selR && regTrack(selR) >= 0 ? [selR] : [];
@@ -1332,13 +1361,14 @@ function regDup() {
   const r = selR,
     c = { ...r, start: r.start + rl(r) };
   if (r.notes) c.notes = r.notes.map(n => ({ ...n }));
+  if (r.co) c.co = r.co.map(n => ({ ...n }));
   tracks[ti].regions.push(c);
   selR = c;
   renderAll();
   status("Regione duplicata subito dopo l'originale.", 'ok');
 }
 function regDel() {
-  if (!selR) return;
+  if (!selR || recNo('eliminare una regione')) return;
   tracks.forEach(t => (t.regions = t.regions.filter(r => r !== selR)));
   selR = null;
   if (playing) {
@@ -1596,6 +1626,8 @@ function drawHead() {
   $('#ph').style.transform = 'translateX(' + x + 'px)';
 }
 let drag = null;
+/* un ciclo più corto ripartirebbe a ogni controllo del trasporto, cioè ogni 20 ms */
+const CYC_MIN = 0.05;
 const snapT = (t, alt) => {
   const m = $('#snap').value;
   if (alt || m === 'off') return t;
@@ -1642,6 +1674,10 @@ cv.addEventListener('pointerdown', ev => {
     if (ev.shiftKey && eh.side === 'r' && r.buf) {
       drag = { str: true, r, l: rl(r), l0: rl(r) };
       cv.setPointerCapture(ev.pointerId);
+      renderAll();
+      return;
+    }
+    if (recNo('accorciare o allungare una regione')) {
       renderAll();
       return;
     }
@@ -1733,7 +1769,7 @@ cv.addEventListener('pointerup', () => {
     renderAll();
     return;
   }
-  if (drag?.cyc && C.b - C.a < 0.01) {
+  if (drag?.cyc && C.b - C.a < CYC_MIN) {
     C.on = false;
     $('#cyc').classList.remove('on');
   }

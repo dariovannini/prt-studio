@@ -984,10 +984,12 @@ async function runAnalysis(btn) {
     if (AIMIX.bar) AIMIX.bar.style.width = Math.min(100, f * 100) + '%';
   };
   try {
+    const gen0 = projGen;
     await ensure();
-    const sc = mixSc(),
-      tg = mixTgt(),
-      nm = fxScTarget(sc);
+    let sc = mixSc();
+    const tg = mixTgt(),
+      nm = fxScTarget(sc),
+      T0 = sc === 'm' ? null : tracks[sc];
     let data,
       buf = null,
       mraw = null;
@@ -1047,6 +1049,17 @@ async function runAnalysis(btn) {
               : modsVoice(S);
     S.target = tg;
     S.pub = R.pub;
+    if (gen0 !== projGen) {
+      status('Correzione non applicata: nel frattempo hai aperto un altro progetto.', 'err');
+      return;
+    }
+    if (T0) {
+      sc = tracks.indexOf(T0);
+      if (sc < 0) {
+        status('Correzione non applicata: la traccia «' + T0.name + '» non c’è più.', 'err');
+        return;
+      }
+    }
     AIMIX.met = R.met;
     aiSnap(sc);
     AIMIX.ana = [...applyModules(sc, R.mods, 'mix'), ...R.notes];
@@ -1054,6 +1067,10 @@ async function runAnalysis(btn) {
     if (tg === 'master') {
       status('Regolo il loudness sul mix misurato…');
       const L = await masterLoud(R.T, f => prog(0.7 + f * 0.3), mraw);
+      if (gen0 !== projGen) {
+        status('Misura fermata: nel frattempo hai aperto un altro progetto.', 'err');
+        return;
+      }
       if (L) {
         AIMIX.met.push(['dopo la catena', aiF1(L.I) + ' LUFS · ' + aiF1(L.tp) + ' dBTP']);
         AIMIX.ana.push(
@@ -1089,8 +1106,10 @@ async function runKeyBpm(btn) {
   AIMIX.busy = true;
   btn.disabled = true;
   try {
+    const gen0 = projGen;
     await ensure();
-    const sc = mixSc();
+    let sc = mixSc();
+    const T0 = sc === 'm' ? null : tracks[sc];
     let key, scale, bpm, src;
     if (BEAT.lanes) {
       key = BEAT.key;
@@ -1118,6 +1137,17 @@ async function runKeyBpm(btn) {
       key = k.key;
       scale = k.scale;
       src = '«' + tracks[best.i].name + '»';
+    }
+    if (gen0 !== projGen) {
+      status('Correzione non applicata: nel frattempo hai aperto un altro progetto.', 'err');
+      return;
+    }
+    if (T0) {
+      sc = tracks.indexOf(T0);
+      if (sc < 0) {
+        status('Correzione non applicata: la traccia «' + T0.name + '» non c’è più.', 'err');
+        return;
+      }
     }
     setBpm(bpm);
     AIMIX.bpm = Math.round(clamp(+bpm || 96, 40, 240));
@@ -1175,6 +1205,7 @@ async function runPrompt(btn, { piu = null, chiedi = true } = {}) {
   btn.disabled = true;
   OA.scelte.mix = null;
   try {
+    const gen0 = projGen;
     await ensure();
     let oa = null,
       oaE = '';
@@ -1197,8 +1228,9 @@ async function runPrompt(btn, { piu = null, chiedi = true } = {}) {
         return;
       }
     }
-    const loc = localPreset(oa ? oa.txt : txt, AIMIX.last, mixTgt()),
-      sc = loc.target === 'master' ? 'm' : mixSc(),
+    const loc = localPreset(oa ? oa.txt : txt, AIMIX.last, mixTgt());
+    let sc = loc.target === 'master' ? 'm' : mixSc();
+    const T0 = sc === 'm' ? null : tracks[sc],
       S = AIMIX.last && AIMIX.last.target === loc.target ? AIMIX.last : null;
     let mods = loc.modules,
       src = 'Motore locale: ' + (loc.genre ? loc.genre + ' · ' : '') + TGTN[loc.target];
@@ -1226,6 +1258,17 @@ async function runPrompt(btn, { piu = null, chiedi = true } = {}) {
       } catch (e) {
         src = 'Motore locale (' + aiLabel() + ' non disponibile: ' + llmErr(e) + ')';
       }
+      if (gen0 !== projGen) {
+        status('Preset non applicato: nel frattempo hai aperto un altro progetto.', 'err');
+        return;
+      }
+    }
+    if (T0) {
+      sc = tracks.indexOf(T0);
+      if (sc < 0) {
+        status('Preset non applicato: la traccia «' + T0.name + '» non c’è più.', 'err');
+        return;
+      }
     }
     aiSnap(sc);
     fxList(sc)
@@ -1247,6 +1290,10 @@ async function runPrompt(btn, { piu = null, chiedi = true } = {}) {
         status('Regolo il loudness di Treasure sul mix…');
         const T = TARG[tp.target]?.[1] ?? -14,
           L = await masterLoud(T);
+        if (gen0 !== projGen) {
+          status('Misura fermata: nel frattempo hai aperto un altro progetto.', 'err');
+          return;
+        }
         if (L)
           AIMIX.pre.push(
             'Loudness misurato dopo la catena: ' +
@@ -1586,6 +1633,7 @@ INST.arrembaggio = {
     };
     let kin = null,
       kwet = null;
+    const lfos = [];
     const chIni = () => {
       if (kin) return;
       kin = G(ac, 1);
@@ -1604,6 +1652,7 @@ INST.arrembaggio = {
         lf.connect(lg);
         lg.connect(dl.delayTime);
         lf.start();
+        lfos.push(lf);
         const sp = ac.createStereoPanner();
         sp.pan.value = pn;
         kin.connect(dl);
@@ -1850,6 +1899,13 @@ INST.arrembaggio = {
       },
       off() {},
       all() {},
+      kill() {
+        lfos.forEach(o => {
+          try {
+            o.stop();
+          } catch (_) {}
+        });
+      },
     };
     return me;
   },
@@ -4308,8 +4364,8 @@ function parseBeatPrompt(t, B) {
   }
   const bm = t.match(/(\d{2,3})\s*bpm/);
   if (bm) B.bpm = clamp(+bm[1], 60, 200);
-  else if (/(ritmo|tempo|beat)[^,.]{0,12}(veloc|rapid)/.test(t)) B.bpm += 8;
-  else if (/(ritmo|tempo|beat)[^,.]{0,12}lent/.test(t)) B.bpm -= 8;
+  else if (/(ritmo|tempo|beat)[^,.]{0,12}(veloc|rapid)/.test(t)) B.bpm = Math.min(200, B.bpm + 8);
+  else if (/(ritmo|tempo|beat)[^,.]{0,12}lent/.test(t)) B.bpm = Math.max(60, B.bpm - 8);
   const K = parseKey(t);
   if (K) {
     B.key = K.key;

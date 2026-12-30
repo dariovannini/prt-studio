@@ -97,7 +97,7 @@ FX.bussola = {
       sp = ac.createChannelSplitter(2),
       Mg = G(ac, 0.5),
       Sg = G(ac, 0.5),
-      inv = G(ac, -0.5),
+      inv = G(ac, -1),
       mO = G(ac),
       sO = G(ac),
       Ls = G(ac),
@@ -124,7 +124,7 @@ FX.bussola = {
     mg2.connect(og);
     og.connect(o);
     og.connect(an);
-    let sig = '',
+    let sig = null,
       built = [],
       BN = [];
     const rebuild = () => {
@@ -745,6 +745,7 @@ FX.ciurma = {
         inG.connect(vca);
         vca.connect(col);
       }
+      if (scSrc === inG) inG.connect(scIn);
     };
     return {
       i,
@@ -1535,6 +1536,7 @@ FX.grotta = {
     cv2.connect(wet);
     wet.connect(o);
     let key = '',
+      irRef,
       tm = null;
     const regen = () => {
       if (p.irName && p._ir && p._ir.sampleRate === ac.sampleRate) cv2.buffer = p._ir;
@@ -1547,8 +1549,9 @@ FX.grotta = {
       set(p2) {
         p = p2;
         const k = [p.space, p.decay, p.size, p.damp, p.irName].join();
-        if (k !== key) {
+        if (k !== key || p._ir !== irRef) {
           key = k;
+          irRef = p._ir;
           clearTimeout(tm);
           if (isOff(ac) || !cv2.buffer) regen();
           else
@@ -2949,6 +2952,7 @@ async function masterAssist(p) {
     schedule(e, 0, 0, []);
     schedNotes(e, 0, Infinity, [], at => at);
     autoStep(e, 0, oc.length / oc.sampleRate, at => at, true);
+    M.fx = saved;
     out = await oc.startRendering();
   } finally {
     M.fx = saved;
@@ -3045,6 +3049,7 @@ FX.scandaglio = {
       pb = new Float32Array(256),
       S = { blocks: [], mom: [], sh: [], hist: [], peak: -Infinity, acc: 0, n: 0, last: 0 };
     const L = e => -0.691 + 10 * Math.log10(e + 1e-12);
+    let memo = null;
     return {
       i,
       o,
@@ -3052,6 +3057,7 @@ FX.scandaglio = {
       set() {},
       reset() {
         Object.assign(S, { blocks: [], mom: [], sh: [], hist: [], peak: -Infinity, acc: 0, n: 0 });
+        memo = null;
       },
       tick() {
         if (!playing) {
@@ -3097,6 +3103,8 @@ FX.scandaglio = {
       read() {
         const mo = S.mom.length ? L(S.mom[S.mom.length - 1]) : -Infinity,
           sh = S.sh.length ? L(S.sh[S.sh.length - 1]) : -Infinity;
+        if (memo && memo.m === S.mom.length && memo.s === S.sh.length)
+          return { mo, sh, I: memo.I, lra: memo.lra, pk: S.peak };
         let a = S.mom.filter(e => L(e) > -70),
           I = -Infinity;
         if (a.length) {
@@ -3110,6 +3118,7 @@ FX.scandaglio = {
           const q = s2.filter(v => v > I - 20).sort((x, y) => x - y);
           if (q.length > 4) lra = q[Math.floor(q.length * 0.95) - 1] - q[Math.floor(q.length * 0.1)];
         }
+        memo = { m: S.mom.length, s: S.sh.length, I, lra };
         return { mo, sh, I, lra, pk: S.peak };
       },
     };
@@ -3228,7 +3237,7 @@ FX.vedetta = {
       aR = ac.createAnalyser(),
       Mg = G(ac, 0.5),
       Sg = G(ac, 0.5),
-      inv = G(ac, -0.5),
+      inv = G(ac, -1),
       aM = ac.createAnalyser(),
       aS = ac.createAnalyser();
     [aL, aR, aM, aS].forEach(a => {

@@ -4,6 +4,7 @@ let nsPos = 0,
   kbdOn = false,
   kbdOct = 4;
 const held = new Map();
+const noteTok = new Map();
 function schedNotes(e, a, b, list, T) {
   tracks.forEach((t, i) => {
     const ins = e.tr[i]?.inst;
@@ -27,13 +28,26 @@ const instTrack = () => {
 async function noteOn(n, v = 0.85) {
   let ti = instTrack();
   if (ti < 0) ti = kbSynth();
-  await ensure();
-  E.tr[ti]?.inst?.on(n, v);
+  const tk = {};
+  noteTok.set(n, tk);
   held.set(n, ti);
+  try {
+    await ensure();
+  } catch (err) {
+    if (noteTok.get(n) === tk) {
+      noteTok.delete(n);
+      held.delete(n);
+    }
+    throw err;
+  }
+  if (noteTok.get(n) !== tk) return;
+  noteTok.delete(n);
+  E.tr[ti]?.inst?.on(n, v);
   if (midiRec && recording && midiRec.t === tracks[ti]) midiRec.open[n] = { n, v, t: now() - recFrom };
   hiKey(n, true);
 }
 function noteOff(n) {
+  noteTok.delete(n);
   const ti = held.get(n);
   held.delete(n);
   if (ti != null) E?.tr[ti]?.inst?.off(n);
@@ -2968,7 +2982,7 @@ FX.orizzonte = {
       sp = ac.createChannelSplitter(2),
       Mg = G(ac, 0.5),
       Sg = G(ac, 0.5),
-      inv = G(ac, -0.5),
+      inv = G(ac, -1),
       mh = [BQ(ac, 'highpass', 120, 0.707), BQ(ac, 'highpass', 120, 0.707)],
       Ssum = G(ac),
       hh = BQ(ac, 'highpass', 300, 0.7),
